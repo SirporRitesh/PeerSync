@@ -129,6 +129,8 @@ router.post('/invite', authenticateUser, async (req, res) => {
 // Join workspace
 router.post('/join', authenticateUser, async (req, res) => {
   const { inviteCode } = req.body;
+
+  // add to channel missing
   try {
     const userId = req.user._id;
     const workspace = await Workspace.findOne({ inviteCode: inviteCode.toUpperCase() });
@@ -143,13 +145,108 @@ router.post('/join', authenticateUser, async (req, res) => {
     workspace.members.push({ userId, role: 'Member' });
     await workspace.save();
 
+    // Return the joined workspace so frontend can update context if needed
     const populatedWorkspace = await Workspace.findById(workspace._id)
-                                        .populate('channels')
-                                        .populate('members.userId', 'username _id');
+      .populate('channels')
+      .populate('members.userId', 'username _id firstName lastName');
     res.status(200).json({ message: 'Successfully joined workspace', workspace: populatedWorkspace });
   } catch (err) {
     console.error('Error joining workspace:', err);
     res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// Add user to workspace by username or email (admin only)
+router.post('/:workspaceId/members/add', authenticateUser, async (req, res) => {
+  const { workspaceId } = req.params;
+  const { identifier } = req.body; // username or email
+  const adminUserId = req.user._id;
+
+  try {
+    const workspace = await Workspace.findById(workspaceId);
+    if (!workspace) return res.status(404).json({ message: 'Workspace not found.' });
+
+    // Check if requester is an admin
+    const isAdmin = workspace.members.some(
+      member => member.userId.equals(adminUserId) && member.role === 'Admin'
+    );
+    if (!isAdmin) return res.status(403).json({ message: 'Only admins can add members.' });
+
+    const userToAdd = await User.findOne({
+      $or: [
+        { email: identifier.toLowerCase() },
+        { username: identifier.toLowerCase() }
+      ]
+    });
+
+    if (!userToAdd) return res.status(404).json({ message: 'User not found.' });
+
+    if (workspace.members.some(member => member.userId.equals(userToAdd._id))) {
+      return res.status(400).json({ message: 'User is already a member of this workspace.' });
+    }
+
+    workspace.members.push({ userId: userToAdd._id, role: 'Member' });
+    await workspace.save();
+
+    const populatedWorkspace = await Workspace.findById(workspaceId)
+      .populate('channels')
+      .populate('members.userId', 'username _id firstName lastName email');
+
+    res.status(200).json({ message: `User ${userToAdd.username} added to workspace.`, workspace: populatedWorkspace });
+  } catch (err) {
+    console.error("Error adding member to workspace:", err);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// Leave a workspace
+router.delete('/:workspaceId/members/me', authenticateUser, async (req, res) => {
+  const { workspaceId } = req.params;
+  const userId = req.user._id;
+
+  try {
+    console.log(`[API Leave Workspace] User ${userId} attempting to leave workspace ${workspaceId}`);
+    const workspace = await Workspace.findById(workspaceId);
+
+    if (!workspace) {
+      console.log(`[API Leave Workspace] Workspace not found: ${workspaceId}`);
+      return res.status(404).json({ message: "Workspace not found." });
+    }
+
+    // Check if user is the creator/only admin (policy: cannot leave if last admin)
+    const isAdmin = workspace.members.some(m => m.userId.equals(userId) && m.role === 'Admin');
+    const adminCount = workspace.members.filter(m => m.role === 'Admin').length;
+
+    if (isAdmin && adminCount <= 1 && workspace.members.length > 1) {
+      console.log(`[API Leave Workspace] User ${userId} is the last admin of workspace ${workspaceId}`);
+      return res.status(400).json({ message: "You cannot leave as you are the only admin. Assign another admin first or delete the workspace." });
+    }
+
+    // Remove the member
+    const updateResult = await Workspace.updateOne(
+      { _id: workspaceId },
+      { $pull: { members: { userId: userId } } }
+    );
+
+    if (updateResult.modifiedCount === 0) {
+      console.log(`[API Leave Workspace] User ${userId} was not found in members list of ${workspaceId} or already removed.`);
+      return res.status(404).json({ message: "You are not a member of this workspace." });
+    }
+
+    console.log(`[API Leave Workspace] User ${userId} successfully removed from workspace ${workspaceId}`);
+
+    // Optional: If last member leaves, delete workspace
+    // const updatedWorkspace = await Workspace.findById(workspaceId);
+    // if (updatedWorkspace && updatedWorkspace.members.length === 0) {
+    //   await Workspace.findByIdAndDelete(workspaceId);
+    //   console.log(`[API Leave Workspace] Workspace ${workspaceId} deleted as last member left.`);
+    // }
+
+    res.status(200).json({ message: "Successfully left the workspace." });
+
+  } catch (err) {
+    console.error("[API Leave Workspace] Error:", err);
+    res.status(500).json({ message: "Server error while leaving workspace." });
   }
 });
 

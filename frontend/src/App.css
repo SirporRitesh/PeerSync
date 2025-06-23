@@ -37,3 +37,14 @@
     transform: rotate(360deg);
   }
 }
+
+.message-highlight {
+  animation: highlight-animation 1.5s ease-out;
+  border-radius: 4px;
+}
+
+@keyframes highlight-animation {
+  0% { background-color: rgba(255, 255, 0, 0.5); box-shadow: 0 0 8px rgba(255, 255, 0, 0.7); }
+  70% { background-color: rgba(255, 255, 0, 0.1); box-shadow: 0 0 4px rgba(255, 255, 0, 0.3); }
+  100% { background-color: transparent; box-shadow: none; }
+}

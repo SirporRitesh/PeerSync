@@ -17,6 +17,7 @@ import GoogleIcon from '@mui/icons-material/Google';
 import AppleIcon from '@mui/icons-material/Apple';
 import { useTheme } from '@mui/material/styles';
 import { useAuth } from '../contexts/AuthContext'; // Import the useAuth hook
+import Swal from 'sweetalert2';
 
 // Placeholder for Slack Logo (keep as is or replace)
 const SlackLogo = () => (
@@ -32,24 +33,58 @@ const SlackLogo = () => (
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [formErrors, setFormErrors] = useState({});
   const navigate = useNavigate();
   const theme = useTheme();
   const { loginUser, isLoading, error, clearError } = useAuth(); // Get functions and state from context
 
-  // Clear error when component mounts or email/password changes
+  // Clear error only if user is typing
   useEffect(() => {
-      clearError();
+      if (email || password) {
+        clearError();
+      }
   }, [clearError, email, password]);
 
 
   const handleLogin = async (event) => {
     event.preventDefault();
-    // Call the login function from the AuthContext
-    const success = await loginUser(email, password);
-    // Navigation is handled by AppRoutes based on isAuthenticated state changes
-    // if (success) {
-    //   // No need to navigate here anymore
-    // }
+    setFormErrors({});
+
+    try {
+      const success = await loginUser(email, password);
+      console.log('Login success:', success);
+      if (!success) {
+        // Show SweetAlert for login failure
+        Swal.fire({
+          icon: 'error',
+          title: 'Login Failed',
+          text: error || 'Invalid credentials',
+          confirmButtonColor: theme.palette.primary.main,
+        });
+
+        // Set form field errors
+        if (error?.includes('email')) {
+          setFormErrors(prev => ({
+            ...prev,
+            email: 'Invalid email'
+          }));
+        }
+        if (error?.includes('password')) {
+          setFormErrors(prev => ({
+            ...prev,
+            password: 'Wrong password'
+          }));
+        }
+      }
+    } catch (err) {
+      console.error('Login error:', err);
+      Swal.fire({
+        icon: 'error',
+        title: 'Login Failed',
+        text: 'An error occurred during login',
+        confirmButtonColor: theme.palette.primary.main,
+      });
+    }
   };
 
   const handleGoogleSignIn = () => {
@@ -83,7 +118,7 @@ export default function LoginPage() {
 
         {/* Display Auth Error */}
         {error && (
-            <Alert severity="error" sx={{ width: '100%', mb: 2 }}>
+            <Alert variant="outlined" severity="error" sx={{ width: '100%', mb: 2 }}>
                 {error}
             </Alert>
         )}
@@ -130,6 +165,18 @@ export default function LoginPage() {
             onChange={(e) => setEmail(e.target.value)}
             variant="outlined"
             disabled={isLoading} // Disable during loading
+            error={!!formErrors.email}
+            helperText={formErrors.email}
+            sx={{
+              '& .MuiOutlinedInput-root': {
+                '&.Mui-error': {
+                  '& fieldset': {
+                    borderColor: 'error.main',
+                    borderWidth: 2,
+                  },
+                },
+              },
+            }}
           />
           <TextField
             margin="normal"
@@ -143,8 +190,20 @@ export default function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             variant="outlined"
-            sx={{ mb: 2 }}
+            sx={{
+              mb: 2,
+              '& .MuiOutlinedInput-root': {
+                '&.Mui-error': {
+                  '& fieldset': {
+                    borderColor: 'error.main',
+                    borderWidth: 2,
+                  },
+                },
+              },
+            }}
             disabled={isLoading} // Disable during loading
+            error={!!formErrors.password}
+            helperText={formErrors.password}
           />
           <Button
             type="submit"

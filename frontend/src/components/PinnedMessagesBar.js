@@ -1,0 +1,41 @@
+import React, { useState } from 'react';
+import { Box, Typography, IconButton, Collapse, Fade } from '@mui/material';
+import PushPinIcon from '@mui/icons-material/PushPin';
+import CloseIcon from '@mui/icons-material/Close';
+import { useChat } from '../contexts/ChatContext';
+
+export default function PinnedMessagesBar() {
+  const { currentChannelPinnedMessages } = useChat();
+  const [hiddenPinIds, setHiddenPinIds] = useState([]);
+
+  const visiblePins = currentChannelPinnedMessages.filter(
+    (pin) => !hiddenPinIds.includes(pin._id)
+  );
+
+  if (visiblePins.length === 0) return null;
+
+  return (
+    <Collapse in={visiblePins.length > 0}>
+      <Box sx={{
+        bgcolor: 'background.paper',
+        borderBottom: '1px solid #eee',
+        px: 2, py: 1, display: 'flex', gap: 2, alignItems: 'center', position: 'sticky', top: 0, zIndex: 2
+      }}>
+        {visiblePins.map((pin) => (
+          <Fade in key={pin._id}>
+            <Box sx={{ display: 'flex', alignItems: 'center', mr: 2 }}>
+              <PushPinIcon fontSize="small" color="primary" sx={{ mr: 0.5 }} />
+              <Typography variant="body2" sx={{ maxWidth: 180, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {pin.messageId?.content || '[Deleted]'}
+              </Typography>
+              <IconButton size="small" onClick={() => setHiddenPinIds(ids => [...ids, pin._id])}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+              {/* Add "Go to message" and "Unpin" as needed */}
+            </Box>
+          </Fade>
+        ))}
+      </Box>
+    </Collapse>
+  );
+}

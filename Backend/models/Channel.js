@@ -2,13 +2,18 @@
 import mongoose from 'mongoose';
 
 const channelSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  description: { type: String },
+  name: { type: String, required: true, trim: true },
   workspace: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', required: true },
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   members: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
-  messages: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Message' }]
+  messages: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Message' }],
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  pinnedMessages: [
+    {
+      messageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Message', required: true },
+      pinnedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      pinnedAt: { type: Date, default: Date.now }
+    }
+  ]
 }, { timestamps: true });
 
-const Channel = mongoose.model('Channel', channelSchema);
-export default Channel;
+export default mongoose.models.Channel || mongoose.model('Channel', channelSchema);

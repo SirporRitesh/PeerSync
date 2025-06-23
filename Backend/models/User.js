@@ -10,6 +10,15 @@ const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, trim: true, lowercase: true },
   email: { type: String, required: true, unique: true, trim: true, lowercase: true },
   password: { type: String, required: true },
+  // ⭐️ Add starredMessages array
+  starredMessages: [
+    {
+      messageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Message', required: true },
+      workspaceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Workspace', required: true },
+      channelId: { type: mongoose.Schema.Types.ObjectId, ref: 'Channel', required: true },
+      starredAt: { type: Date, default: Date.now }
+    }
+  ]
 }, { timestamps: true });
 
 userSchema.statics.signup = async function (userData) {

@@ -17,6 +17,7 @@ import {
 } from '@mui/material';
 import { useNavigate, Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useChat } from '../contexts/ChatContext'; // <-- Add this import
 import * as api from '../services/api';
 
 export default function SignupPage() {
@@ -32,6 +33,7 @@ export default function SignupPage() {
   const [isSubmitting, setIsSubmitting] = useState(false); // Prevent duplicate submissions
   const [localError, setLocalError] = useState(null);
   const { signupUser, isLoading, error, clearError } = useAuth();
+  const { fetchInitialWorkspaces } = useChat(); // <-- Add this
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -60,12 +62,12 @@ export default function SignupPage() {
         setLocalError('Please enter a valid email address');
         return;
       }
-
+ 
       // Password strength validation
-      if (password.length < 6) {
-        setLocalError('Password must be at least 6 characters');
-        return;
-      }
+      // if (password.length < 6) {
+      //   setLocalError('Password must be at least 6 characters');
+      //   return;
+      // }
 
       // Password match validation
       if (password !== confirmPassword) {
@@ -105,10 +107,22 @@ export default function SignupPage() {
       
       const result = await signupUser(userData);
       if (result.success) {
-        if (result.workspaceId) {
-          navigate(`/workspace/${result.workspaceId}`);
-        } else {
-          navigate('/login');
+        if (signupAction === 'create') {
+          await fetchInitialWorkspaces(); // Refresh workspaces after creating
+          if (result.workspaceId) {
+            navigate(`/workspace/${result.workspaceId}`);
+          } else {
+            navigate('/login');
+          }
+        } else if (signupAction === 'join') {
+          try {
+            const joinResponse = await api.joinWorkspace(inviteCode.trim().toUpperCase());
+            console.log(joinResponse.message);
+            await fetchInitialWorkspaces(); // Refresh workspaces after joining
+            navigate('/'); // Let AppRoutes handle workspace navigation
+          } catch (joinErr) {
+            setLocalError(joinErr.response?.data?.message || 'Failed to join workspace');
+          }
         }
       }
     } catch (error) {

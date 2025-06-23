@@ -1,5 +1,7 @@
 // src/services/api.js
 import axios from 'axios';
+import PushPinIcon from '@mui/icons-material/PushPin';
+import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 
 // Create an Axios instance
 const apiClient = axios.create({
@@ -89,26 +91,76 @@ export const fetchWorkspaceDetails = async (workspaceId) => {
   return response.data; // Single workspace object with channels populated
 };
 
+export const addUserToWorkspace = async (workspaceId, identifier) => {
+  const response = await apiClient.post(`/workspace/${workspaceId}/members/add`, { identifier });
+  return response.data;
+};
+
+// --- Workspace Membership ---
+export const leaveWorkspace = async (workspaceId) => {
+  const response = await apiClient.post(`/workspace/${workspaceId}/leave`);
+  return response.data;
+};
+
+export const joinWorkspace = async (inviteCode) => {
+  const response = await apiClient.post(`/workspace/join`, { inviteCode });
+  return response.data;
+};
+
 // --- Channels ---
 export const fetchChannelDetails = async (channelId) => {
   const response = await apiClient.get(`/channels/${channelId}`);
   return response.data; // Channel object potentially with messages
 };
 
+export const createChannel = async (workspaceId, name) => {
+  const response = await apiClient.post('/channels', { workspaceId, name });
+  return response.data;
+};
+
 // --- Messages ---
 export const postMessage = async (channelId, content) => {
   const response = await apiClient.post('/messages', { channelId, content });
-  return response.data; // { message: 'Message sent', message: populatedMessageObject }
+  return response.data;
 };
 
 export const fetchMessagesForChannel = async (channelId) => {
   const response = await apiClient.get(`/messages/${channelId}/messages`);
-  return response.data; // Array of messages
+  return response.data;
 };
 
-export const joinWorkspace = async (inviteCode) => {
-  const response = await apiClient.post('/workspace/join', { inviteCode });
-  return response.data; // { message: 'Successfully joined workspace' }
+// Add this robust deleteMessage function
+export const deleteMessage = async (messageId) => {
+  const response = await apiClient.delete(`/messages/${messageId}`);
+  return response.data;
+};
+
+// --- Starred Messages ---
+export const starMessage = async ({ messageId, workspaceId, channelId }) => {
+  const response = await apiClient.post('/user/messages/star', { messageId, workspaceId, channelId });
+  return response.data;
+};
+
+export const unstarMessage = async (messageId) => {
+  const response = await apiClient.delete(`/user/messages/unstar/${messageId}`);
+  return response.data;
+};
+
+export const getStarredMessages = async () => {
+  const response = await apiClient.get('/user/messages/starred');
+  return response.data.starred; // Array of starred message entries
+};
+
+// --- Pinned Messages ---
+export const pinMessage = async (channelId, messageId, replaceOldest = false) => {
+  const response = await apiClient.post(`/channels/${channelId}/pins`, { messageId, replaceOldest });
+  return response.data;
+};
+
+// Robust unpinMessage: takes channelId and pinEntryId (the _id of the pin entry in pinnedMessages array)
+export const unpinMessage = async (channelId, pinEntryId) => {
+  const response = await apiClient.delete(`/channels/${channelId}/pins/${pinEntryId}`);
+  return response.data;
 };
 
 // Add other API calls as needed (create workspace, create channel, invite user, etc.)

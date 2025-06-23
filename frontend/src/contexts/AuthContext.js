@@ -45,30 +45,36 @@ export const AuthProvider = ({ children }) => {
 
   const loginUser = async (email, password) => {
     setError(null); // Clear previous errors
+    setIsLoading(true); // Added for consistency
     try {
-      const data = await api.login(email, password); // data.token, data.user
+      const data = await api.login(email, password);
       if (data.token && data.user) {
         localStorage.setItem('token', data.token);
-        localStorage.setItem('userDetails', JSON.stringify(data.user)); // Store full user details
+        localStorage.setItem('userDetails', JSON.stringify(data.user));
         setToken(data.token);
-        setUser(data.user); // Set user with username, firstName, etc.
+        setUser(data.user);
         setIsAuthenticated(true);
-        return true; // Indicate success
+        setIsLoading(false);
+        return true;
       }
+      // Should not reach here if API is well-behaved
+      throw new Error("Login response missing token or user data.");
     } catch (err) {
       const errorMessage = err.response?.data?.message || 'Login failed. Please check credentials.';
-      console.error('AuthContext: Login error -', errorMessage);
-      setError(errorMessage);
-
-      // Show MUI Snackbar for invalid credentials
-      enqueueSnackbar(errorMessage, { variant: 'error' });
-
+      console.error("AuthContext: Login error -", errorMessage);
+      // ENSURE THIS MESSAGE IS APPROPRIATE for "Invalid email or password"
+      if (errorMessage.toLowerCase().includes('invalid credentials')) {
+        setError('Invalid email or password.');
+      } else {
+        setError(errorMessage);
+      }
       localStorage.removeItem('token');
       localStorage.removeItem('userDetails');
       setToken(null);
       setUser(null);
       setIsAuthenticated(false);
-      return false; // Indicate failure
+      setIsLoading(false);
+      return false;
     }
   };
 

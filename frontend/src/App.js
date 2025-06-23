@@ -8,9 +8,11 @@ import ChatWindow from './components/ChatWindow';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
 import { theme } from './theme';
-import { AuthProvider, useAuth } from './contexts/AuthContext'; // Import AuthProvider and useAuth
-import { ChatProvider } from './contexts/ChatContext'; // Import ChatProvider
-import ErrorBoundary from './components/ErrorBoundary'; // Import ErrorBoundary
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { ChatProvider } from './contexts/ChatContext';
+import { UserPreferencesProvider } from './contexts/UserPreferencesContext';
+import ErrorBoundary from './components/ErrorBoundary';
+import { NotificationProvider } from './contexts/NotificationContext'; // Import NotificationProvider
 
 // A layout component for the main application
 function MainAppLayout() {
@@ -81,13 +83,15 @@ function App() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <BrowserRouter>
-        <ErrorBoundary>
-          <AuthProvider>
+        <AuthProvider>
+          <NotificationProvider> {/* Wrap ChatProvider or AppRoutes */}
             <ChatProvider>
-              <AppRoutes />
+              <UserPreferencesProvider>
+                <AppRoutes />
+              </UserPreferencesProvider>
             </ChatProvider>
-          </AuthProvider>
-        </ErrorBoundary>
+          </NotificationProvider>
+        </AuthProvider>
       </BrowserRouter>
     </ThemeProvider>
   );

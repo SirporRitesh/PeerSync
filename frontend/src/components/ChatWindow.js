@@ -1,32 +1,51 @@
-import React, { useState, useEffect, useRef } from 'react'; // Added useEffect, useRef
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Avatar,
   Typography,
   IconButton,
-  InputBase,
+  CircularProgress,
+  Alert,
   Paper,
-  Stack,
-  Tooltip,
-  CircularProgress, // For loading
-  Alert // For errors
+  InputBase
 } from '@mui/material';
-import SendIcon from '@mui/icons-material/Send';
-import { useChat } from '../contexts/ChatContext'; // Import the chat hook
-import { useAuth } from '../contexts/AuthContext'; // To potentially get user info if needed, though backend handles sender
-import * as api from '../services/api'; // Import API functions
+import MoreVertIcon from '@mui/icons-material/MoreVert';
+
+import { useChat } from '../contexts/ChatContext';
+import { useAuth } from '../contexts/AuthContext';
+import * as api from '../services/api';
+import { useUserPreferences } from '../contexts/UserPreferencesContext';
+import { useNotifier } from '../contexts/NotificationContext'; // Import
+
+import PinnedMessagesBar from './PinnedMessagesBar';
+import PinLimitModal from './PinLimitModal';
+import MessageActionsMenu from './MessageActionsMenu';
 
 export default function ChatWindow() {
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false); // State for send button loading
-  const [sendError, setSendError] = useState(null); // State for send errors
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(null);
+
+  const [menuAnchorEl, setMenuAnchorEl] = useState(null);
+  const [selectedMessageForMenu, setSelectedMessageForMenu] = useState(null);
+
+  const [pinLimitModalOpen, setPinLimitModalOpen] = useState(false);
+  const [pendingPinMessage, setPendingPinMessage] = useState(null);
+
+  const [highlightedMessageId, setHighlightedMessageId] = useState(null);
 
   const {
-    messages, // This now comes from the context
+    messages,
     selectedChannelId,
     isLoadingMessages,
-    error: chatError // Rename context error to avoid conflict
+    error: chatError,
+    selectedWorkspace,
+    currentChannelPinnedMessages,
+    removeMessageFromState // If implemented in context
   } = useChat();
+
+  const { user: authUser } = useAuth();
+  const { isMessageStarred, starMessage, unstarMessage } = useUserPreferences();
 
   const messagesEndRef = useRef(null);
 
@@ -73,16 +92,164 @@ export default function ChatWindow() {
     return <Avatar sx={{ width: 36, height: 36, mr: 1.5 }}>{userName?.[0]?.toUpperCase() || '?'}</Avatar>;
   };
 
+  // --- Kebab Menu Handlers ---
+  const handleMenuOpen = (event, message) => {
+    setMenuAnchorEl(event.currentTarget);
+    setSelectedMessageForMenu(message);
+  };
+
+  const handleMenuClose = () => {
+    setMenuAnchorEl(null);
+    setSelectedMessageForMenu(null);
+  };
+
+  // --- Permission Checks ---
+  const canPinMessages = () => {
+    if (!authUser || !selectedWorkspace || !selectedWorkspace.members) return false;
+    const currentUserMember = selectedWorkspace.members.find(m => m.userId._id === authUser.id);
+    return currentUserMember?.role === 'Admin';
+  };
+
+  const canDeleteMessage = (messageSenderId) => {
+    if (!authUser) return false;
+    return messageSenderId === authUser.id || canPinMessages();
+  };
+
+  // --- Pin/Unpin Logic ---
+  const isMessagePinned = (msgId) =>
+    currentChannelPinnedMessages.some((pin) => pin.messageId?._id === msgId);
+
+  const handleTogglePin = async (messageToToggle) => {
+    handleMenuClose();
+    if (!selectedChannelId || !messageToToggle) return;
+
+    if (isMessagePinned(messageToToggle._id)) {
+      try {
+        const pinEntry = currentChannelPinnedMessages.find(pm => pm.messageId?._id === messageToToggle._id);
+        if (pinEntry && pinEntry._id) {
+          await api.unpinMessage(selectedChannelId, pinEntry._id);
+        } else {
+          console.error("Could not find pin entry _id to unpin message:", messageToToggle._id, currentChannelPinnedMessages);
+          alert("Error: Could not identify the message to unpin.");
+        }
+      } catch (err) {
+        console.error("Error unpinning message:", err);
+        alert(err.response?.data?.message || "Failed to unpin message.");
+      }
+    } else {
+      try {
+        const response = await api.pinMessage(selectedChannelId, messageToToggle._id);
+        if (response && response.requiresConfirmation) {
+          setPendingPinMessage(messageToToggle);
+          setPinLimitModalOpen(true);
+        }
+      } catch (err) {
+        console.error("Error pinning message:", err);
+        alert(err.response?.data?.message || "Failed to pin message.");
+      }
+    }
+  };
+
+  const handleConfirmReplaceOldestPin = async () => {
+    if (pendingPinMessage && selectedChannelId) {
+      try {
+        await api.pinMessage(selectedChannelId, pendingPinMessage._id, true);
+      } catch (err) {
+        console.error("Error replacing oldest pin:", err);
+        alert(err.response?.data?.message || "Failed to replace pin.");
+      }
+    }
+    setPinLimitModalOpen(false);
+    setPendingPinMessage(null);
+  };
+
+  // --- Star/Unstar Logic ---
+  const handleToggleStar = (messageToToggle) => {
+    handleMenuClose();
+    if (!messageToToggle || !selectedWorkspace) return;
+    if (isMessageStarred(messageToToggle._id)) {
+      unstarMessage(messageToToggle._id);
+    } else {
+      starMessage({
+        messageId: messageToToggle._id,
+        workspaceId: selectedWorkspace._id,
+        channelId: selectedChannelId,
+      });
+    }
+  };
+
+  // --- Delete Message Logic ---
+  const handleDeleteMessage = async (messageToDelete) => {
+    handleMenuClose();
+    if (!messageToDelete || !selectedChannelId) return;
+
+    if (window.confirm("Are you sure you want to delete this message? This action cannot be undone.")) {
+      try {
+        await api.deleteMessage(messageToDelete._id);
+        // Optionally: removeMessageFromState(selectedChannelId, messageToDelete._id);
+      } catch (err) {
+        console.error("Error deleting message:", err);
+        alert(err.response?.data?.message || "Failed to delete message.");
+      }
+    }
+  };
+
+  // Copy message to clipboard
+  const handleCopyMessage = (messageContent) => {
+    handleMenuClose();
+    navigator.clipboard.writeText(messageContent)
+      .then(() => {
+        showNotification("Message copied to clipboard!", "success");
+      })
+      .catch(err => {
+        console.error("Failed to copy message: ", err);
+        showNotification("Failed to copy message.", "error");
+      });
+  };
+
+  // Forward message (placeholder)
+  const handleForwardMessage = (message) => {
+    handleMenuClose();
+    console.log("Forward message:", message);
+    alert("Forward message functionality not yet implemented.");
+  };
+
+  // Highlight effect
+  useEffect(() => {
+    if (highlightedMessageId && messages.length > 0) {
+      const element = document.getElementById(`message-${highlightedMessageId}`);
+      if (element) {
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        element.classList.add('message-highlight');
+        setTimeout(() => {
+          element.classList.remove('message-highlight');
+          setHighlightedMessageId(null);
+        }, 1500);
+      } else {
+        setHighlightedMessageId(null);
+      }
+    }
+  }, [messages, highlightedMessageId, setHighlightedMessageId]);
+
+  const showNotification = useNotifier();
+
   return (
     <Box
       sx={{
-        flexGrow: 1,
+        position: 'absolute',
+        left: 280,
+        top: 50,
+        width: 'calc(100% - 280px)',
+        height: 'calc(100vh - 50px)',
+        bgcolor: 'background.paper',
         display: 'flex',
         flexDirection: 'column',
-        bgcolor: 'background.paper',
+        overflow: 'hidden',
       }}
     >
-      <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 2 }}>
+      {selectedChannelId && <PinnedMessagesBar />}
+
+      <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 2, position: 'relative' }}>
         {isLoadingMessages && (
           <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
             <CircularProgress />
@@ -102,27 +269,75 @@ export default function ChatWindow() {
         )}
 
         {!isLoadingMessages && !chatError && messages.length > 0 && messages.map((msg) => (
-          <Box key={msg._id} sx={{ display: 'flex', alignItems: 'flex-start', mb: 1.5 }}>
-            {getAvatar(msg.sender?.username)} {/* Updated to use username */}
-            <Box>
+          <Box
+            key={msg._id}
+            id={`message-${msg._id}`}
+            sx={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              mb: 1.5,
+              py: 0.5,
+              position: 'relative',
+              '&:hover .message-actions-button': {
+                opacity: 1,
+              },
+            }}
+          >
+            {getAvatar(msg.sender?.username)}
+            <Box sx={{ flexGrow: 1 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.2 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 'bold', mr: 0.5 }}>
-                  {msg.sender?.username || 'Unknown User'} {/* Updated to display username */}
+                  {msg.sender?.username || 'Unknown User'}
                 </Typography>
                 <Typography variant="caption" component="span" color="text.secondary">
                   {formatTimestamp(msg.createdAt || msg.timestamp)}
                 </Typography>
               </Box>
-              <Typography variant="body2" sx={{ lineHeight: 1.45 }}>
+              <Typography variant="body2" sx={{ lineHeight: 1.45, pr: '40px' }}>
                 {msg.content}
               </Typography>
             </Box>
+
+            {/* Kebab Menu Button */}
+            <IconButton
+              className="message-actions-button"
+              size="small"
+              onClick={(event) => handleMenuOpen(event, msg)}
+              sx={{
+                position: 'absolute',
+                top: 4,
+                right: 4,
+                opacity: 0,
+                transition: 'opacity 0.2s ease-in-out',
+              }}
+            >
+              <MoreVertIcon fontSize="small" />
+            </IconButton>
           </Box>
         ))}
         <div ref={messagesEndRef} />
       </Box>
 
-      <Box sx={{ p: 2, pt: 1 }}>
+      {/* MessageActionsMenu */}
+      {selectedMessageForMenu && (
+        <MessageActionsMenu
+          anchorEl={menuAnchorEl}
+          open={Boolean(menuAnchorEl && selectedMessageForMenu)}
+          onClose={handleMenuClose}
+          message={selectedMessageForMenu}
+          isStarred={isMessageStarred(selectedMessageForMenu._id)}
+          isPinned={isMessagePinned(selectedMessageForMenu._id)}
+          canPin={canPinMessages()}
+          canDelete={canDeleteMessage(selectedMessageForMenu.sender?._id)}
+          onToggleStar={() => handleToggleStar(selectedMessageForMenu)}
+          onTogglePin={() => handleTogglePin(selectedMessageForMenu)}
+          onDelete={() => handleDeleteMessage(selectedMessageForMenu)}
+          onCopy={() => handleCopyMessage(selectedMessageForMenu.content)}
+          onForward={() => handleForwardMessage(selectedMessageForMenu)}
+        />
+      )}
+
+      <Box sx={{ p: 2, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
         {sendError && (
           <Alert severity="error" sx={{ mb: 1 }} onClose={() => setSendError(null)}>
             {sendError}
@@ -162,6 +377,12 @@ export default function ChatWindow() {
           />
         </Paper>
       </Box>
+
+      <PinLimitModal
+        open={pinLimitModalOpen}
+        onClose={() => { setPinLimitModalOpen(false); setPendingPinMessage(null); }}
+        onConfirm={handleConfirmReplaceOldestPin}
+      />
     </Box>
   );
 }

@@ -9,8 +9,10 @@ import jwt from 'jsonwebtoken'; // Import jwt for token verification
 import authRoutes from './routes/auth.js';
 import channelRoutes from './routes/channel.js';
 import messageRoutes from './routes/message.js';
-import workspaceRoutes from './routes/workspaceRoutes.js'; // Correct import
+import workspaceRoutes from 'backend/routes/workspaceRoutes.js'; // Correct import
+import starredMessagesRoutes from './routes/starredMessages.js';
 import connectDB from './config/db.js';
+import userActionsRoutes from './routes/userActions.js';
 
 dotenv.config();
 
@@ -24,24 +26,28 @@ const io = new Server(server, {
   },
 });
 
+// CORS middleware should be here, before anything else!
+app.use(cors({ origin: 'http://localhost:3000', credentials: true }));
+
+// Then the rest:
+app.use(express.json());
+
 // Middleware to make io instance available to routes
 app.use((req, res, next) => {
   req.io = io;
   next();
 });
 
-// Middleware
-app.use(cors({ origin: 'http://localhost:3000', credentials: true }));
-app.use(express.json());
-
-// Connect to MongoDB
-connectDB();
-
 // --- Register API Routes ---
 app.use('/api/auth', authRoutes);
 app.use('/api/channels', channelRoutes);
 app.use('/api/messages', messageRoutes);
-app.use('/api/workspace', workspaceRoutes); // Ensure this uses the correct router
+app.use('/api/workspace', workspaceRoutes);
+app.use('/api/user', starredMessagesRoutes); // <-- Add this line
+app.use('/api/user', userActionsRoutes);
+
+// Connect to MongoDB
+connectDB();
 
 // --- Socket.IO Online Status ---
 const onlineUsers = new Map(); // userId -> { socketId, username }
@@ -65,21 +71,21 @@ io.use((socket, next) => {
 
 // Socket.IO connection
 io.on('connection', (socket) => {
-  console.log(`User connected: ${socket.id}, userId: ${socket.userId}, username: ${socket.username}`);
+  console.log(`SOCKET CONNECTED: User ${socket.userId} (socket ${socket.id})`);
   onlineUsers.set(socket.userId, { socketId: socket.id, username: socket.username });
-
-  // Notify all clients about the updated online users list
-  io.emit('onlineUsersUpdate', Array.from(onlineUsers.keys())); // Send array of online user IDs
+  console.log(`ONLINE USERS after connect (${socket.userId}):`, Array.from(onlineUsers.keys()));
+  io.emit('onlineUsersUpdate', Array.from(onlineUsers.keys()));
 
   socket.on('joinChannel', (channelId) => {
     socket.join(channelId);
     console.log(`User ${socket.id} joined channel ${channelId}`);
   });
 
-  socket.on('disconnect', () => {
-    console.log(`User disconnected: ${socket.id}, userId: ${socket.userId}`);
+  socket.on('disconnect', (reason) => {
+    console.log(`SOCKET DISCONNECTED: User ${socket.userId} (socket ${socket.id}), Reason: ${reason}`);
     onlineUsers.delete(socket.userId);
-    io.emit('onlineUsersUpdate', Array.from(onlineUsers.keys())); // Notify clients about updated online users
+    console.log(`ONLINE USERS after disconnect (${socket.userId}):`, Array.from(onlineUsers.keys()));
+    io.emit('onlineUsersUpdate', Array.from(onlineUsers.keys()));
   });
 });
 

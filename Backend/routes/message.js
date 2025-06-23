@@ -11,64 +11,69 @@ const router = express.Router();
 router.post('/', verifyToken, async (req, res) => {
   try {
     const { channelId, content } = req.body;
-    const io = req.io; // Get io instance from request object
+    const io = req.io;
+    const userId = req.user.id;
 
-    if (!channelId || !content.trim()) {
+    if (!channelId || !content || !content.trim()) {
+      console.log('[API POST /messages] Validation failed.');
       return res.status(400).json({ message: 'Channel ID and message content are required' });
     }
 
-    const channel = await Channel.findById(channelId).populate('workspace');
+    // Check if channel exists BEFORE saving the message
+    const channel = await Channel.findById(channelId);
     if (!channel) {
-      return res.status(404).json({ message: 'Channel not found' });
+      console.log(`[API POST /messages] Channel not found: ${channelId}`);
+      return res.status(404).json({ message: 'Channel not found.' });
     }
 
-    const workspace = await Workspace.findById(channel.workspace).populate('members.userId');
-    if (!workspace) {
-      return res.status(404).json({ message: 'Workspace not found' });
-    }
-
-    // Check if the user is a member of the workspace
-    const isMember = workspace.members.some(
-      (member) => member.userId._id.toString() === req.user.id.toString()
-    );
-    if (!isMember) {
-      return res.status(403).json({ message: 'You are not a member of this workspace' });
-    }
-
-    const newMessage = new Message({
-      content,
-      sender: req.user.id, // Use authenticated user ID
-      channel: channelId,
-    });
+    // Save the message
+    const newMessage = new Message({ content: content.trim(), sender: userId, channel: channelId });
     const savedMessage = await newMessage.save();
+    console.log('[API POST /messages] Message saved:', savedMessage._id);
 
-    // Add message reference to channel (if your schema requires it)
-    if (channel) {
-      channel.messages.push(savedMessage._id);
-      await channel.save();
-    }
-
-    // Populate sender details for broadcasting
-    const populatedMessage = await Message.findById(savedMessage._id)
-      .populate('sender', 'username _id'); // Changed from email to username and _id
-
-    // *** EMIT THE MESSAGE VIA SOCKET.IO ***
-    if (populatedMessage) {
-      console.log(`[API POST /messages] Broadcasting to channel ${channelId}:`, JSON.stringify(populatedMessage, null, 2));
-      io.to(channelId).emit('message', populatedMessage);
+    // SAFER WAY: Use updateOne to avoid full channel validation errors
+    const updateResult = await Channel.updateOne(
+      { _id: channelId },
+      { $push: { messages: savedMessage._id } }
+    );
+    if (updateResult.modifiedCount > 0) {
+      console.log(`[API POST /messages] Message ID ${savedMessage._id} pushed to channel ${channelId} messages array.`);
     } else {
-      console.error(`[API POST /messages] Failed to populate message after saving.`);
+      console.warn(`[API POST /messages] Channel ${channelId} not found or messages array not updated for message ${savedMessage._id}.`);
     }
 
-    // Send response back to the original HTTP request
+    // Populate sender details
+    const populatedMessage = await Message.findById(savedMessage._id)
+      .populate('sender', 'username _id firstName lastName');
+
+    if (!populatedMessage) {
+      console.error(`[API POST /messages] CRITICAL: Failed to populate message ${savedMessage._id} after saving.`);
+      return res.status(201).json({
+        message: 'Message sent (real-time update might fail)',
+        message: savedMessage,
+      });
+    }
+
+    // Defensive: Check if io exists before emitting
+    if (!io) {
+      console.error('[API POST /messages] ERROR: req.io is undefined! Real-time update will NOT be sent.');
+    } else {
+      try {
+        console.log(`[API POST /messages] Broadcasting to channel ${channelId}`);
+        io.to(channelId).emit('message', populatedMessage);
+      } catch (emitErr) {
+        console.error('[API POST /messages] ERROR during io.emit:', emitErr.message, emitErr.stack);
+      }
+    }
+
     res.status(201).json({
       message: 'Message sent successfully',
-      message: populatedMessage, // Send populated message back in HTTP response too
+      message: populatedMessage,
     });
 
   } catch (err) {
-    console.error('Error in POST /api/messages:', err.message);
-    res.status(500).json({ message: 'Server error', error: err.message });
+    console.error('[API POST /messages] Error sending message:', err);
+    res.status(500).json({ message: 'Server error while sending message', error: err.message });
   }
 });
 
