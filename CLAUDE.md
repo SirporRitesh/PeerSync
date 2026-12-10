@@ -1,0 +1,13 @@
+# PeerSync Project Rules
+- **Tech Stack:** MERN (React frontend in `frontend/`, Express + Socket.IO + MongoDB backend in `Backend/`).
+- **Workflow:** Work on one milestone at a time on a dedicated `feat/` branch. Never commit or push to `main` without explicit user approval after local testing.
+- **Branding (for M5+):** PeerSync is NOT a Slack replica—use a distinct modern web-chat color palette and custom PeerSync logo/SVG rather than Slack's purple/grid theme.
+- **Roadmap:**
+  - M0: Launch & security (Complete — commit `10304fb`)
+  - M1: Backend hardening (Complete — commit `594f8d9f9`; remove unused `validateSignup.js` and broken `authRoutes.js` fragment, dedupe auth middleware and star routes, fix socket room mismatches, validate channel membership on socket join, central error handler)
+  - M2: Real-time core (live messages, presence, typing indicators, unread counts, notifications)
+  - M3: Direct messages (end-to-end)
+  - M4: Rich messaging (edit/delete, threads, reactions, @mentions, infinite scroll)
+  - M5: UI/UX overhaul (custom PeerSync branding, dark mode, mobile drawer, logout, toasts, skeletons)
+  - M6: Search, file/image uploads, profiles & avatars
+  - M7: Production readiness (tests, Docker Compose, CI, deployment, README)
