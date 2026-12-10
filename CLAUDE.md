@@ -8,7 +8,7 @@
   - M0: Launch & security (Complete — commit `10304fb`)
   - M1: Backend hardening (Complete — commit `594f8d9f9`; remove unused `validateSignup.js` and broken `authRoutes.js` fragment, dedupe auth middleware and star routes, fix socket room mismatches, validate channel membership on socket join, central error handler)
   - M2: Real-time core (Complete — commit `eb5a162db`; live messages, presence, typing indicators, unread counts, notifications)
-  - M3: Direct messages (end-to-end)
+  - M3: Direct messages (Complete — commit `7fdac6744`; end-to-end)
   - M4: Rich messaging (edit/delete, threads, reactions, @mentions, infinite scroll)
   - M5: UI/UX overhaul (custom PeerSync branding, dark mode, mobile drawer, logout, toasts, skeletons)
     - Also fix the workspace page placeholders and make sure the invite-users UI/flow works cleanly.
