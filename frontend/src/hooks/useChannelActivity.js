@@ -8,10 +8,13 @@ const NOTIFY_DELAY_MS = 1000; // gives another tab time to report the message as
 
 const isTabVisible = () => document.visibilityState === 'visible';
 
+const describe = ({ isDirect, senderName, channelName }) =>
+  isDirect ? senderName : `${senderName} in #${channelName}`;
+
 const showDesktopNotification = (activity, userId, onClick) => {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    const notification = new Notification(`${activity.senderName} in #${activity.channelName}`, {
+    const notification = new Notification(describe(activity), {
       body: activity.preview,
       tag: `${userId}-${activity.messageId}`, // several hidden tabs still show just one
     });
@@ -87,12 +90,12 @@ export function useChannelActivity({ socket, isConnected, selectedChannelId, ope
 
       // In-app banner for every new message. Off for now: uncomment to bring it back for demos.
       // if (isTabVisible()) {
-      //   const { senderName, channelName, preview } = activity;
-      //   latest.current.showToast(`${senderName} in #${channelName}: ${preview}`, 'info');
+      //   latest.current.showToast(`${describe(activity)}: ${activity.preview}`, 'info');
       // }
 
-      // Desktop notifications are for mentions only; other messages just raise the unread count
-      if (!isTabVisible() && !handled && activity.mentionedUserIds.includes(userId)) {
+      // Desktop notifications are for messages aimed at you; others just raise the unread count
+      const isForMe = activity.isDirect || activity.mentionedUserIds.includes(userId);
+      if (!isTabVisible() && !handled && isForMe) {
         showDesktopNotification(activity, userId, () =>
           latest.current.openChannel(activity.workspaceId, activity.channelId)
         );

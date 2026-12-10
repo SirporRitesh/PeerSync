@@ -34,9 +34,13 @@ function WorkspaceSwitcher({
   handleLogout,
   user,
   unreadCounts,
+  directMessages,
 }) {
   const countUnread = (workspace) =>
-    (workspace.channels || []).reduce((total, ch) => total + (unreadCounts[ch._id] || 0), 0);
+    [
+      ...(workspace.channels || []),
+      ...directMessages.filter((dm) => dm.workspaceId === workspace._id),
+    ].reduce((total, ch) => total + (unreadCounts[ch._id] || 0), 0);
 
   return (
     <>

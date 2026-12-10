@@ -2,7 +2,7 @@
   "name": "peersync",
   "version": "1.0.0",
   "private": true,
-  "description": "PeerSync \u2014 real-time team chat (Express, Socket.IO, MongoDB, React)",
+  "description": "PeerSync — real-time team chat (Express, Socket.IO, MongoDB, React)",
   "workspaces": [
     "Backend",
     "frontend"
@@ -13,10 +13,13 @@
     "dev:web": "npm start -w frontend",
     "build": "npm run build -w frontend",
     "start": "npm start -w Backend",
-    "check:db": "npm run check:db -w Backend"
+    "check:db": "npm run check:db -w Backend",
+    "test": "node --test tests/api.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "concurrently": "^9.1.2",
+    "puppeteer-core": "^26.1.0"
   },
   "license": "ISC",
   "overrides": {

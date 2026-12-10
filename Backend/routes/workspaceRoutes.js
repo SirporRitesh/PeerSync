@@ -8,6 +8,7 @@ import { channelRoom, userRoom } from '../socket/rooms.js';
 import { assertObjectId } from '../utils/access.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import createWorkspace from '../utils/createWorkspace.js';
+import { directChannelIds } from '../utils/directMessages.js';
 import HttpError from '../utils/httpError.js';
 
 const router = express.Router();
@@ -160,8 +161,9 @@ router.delete('/:workspaceId/members/me', verifyToken, asyncHandler(async (req, 
   await Workspace.updateOne({ _id: workspace._id }, { $pull: { members: { userId } } });
 
   // Access is only checked on join, so drop the user's open sockets from this workspace's rooms
-  if (workspace.channels.length) {
-    req.io.in(userRoom(userId)).socketsLeave(workspace.channels.map(channelRoom));
+  const channelIds = [...workspace.channels, ...(await directChannelIds(userId, workspace._id))];
+  if (channelIds.length) {
+    req.io.in(userRoom(userId)).socketsLeave(channelIds.map(channelRoom));
   }
   emitWorkspaceUpdated(req.io, workspace, userId);
 

@@ -1,8 +1,9 @@
-import React, { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from './AuthContext';
 import * as api from '../services/api';
 import { getToken } from '../services/session';
 import { useSocket } from '../hooks/useSocket';
+import { useNotifier } from './NotificationContext';
 import { useChannelActivity } from '../hooks/useChannelActivity';
 
 const JOIN_TIMEOUT_MS = 5000;
@@ -22,6 +23,7 @@ const ChatContext = createContext(null);
 export const ChatProvider = ({ children }) => {
   const { isAuthenticated } = useAuth();
   const { socket, isConnected } = useSocket();
+  const showNotification = useNotifier();
 
   const [workspaces, setWorkspaces] = useState([]);
   const [selectedWorkspace, setSelectedWorkspace] = useState(null);
@@ -36,6 +38,7 @@ export const ChatProvider = ({ children }) => {
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
 
+  const [directMessages, setDirectMessages] = useState([]); // in all workspaces
   const [workspaceDialog, setWorkspaceDialog] = useState(null); // 'create' | 'join' | null
 
   const hasManuallySelectedWorkspace = useRef(false);
@@ -143,6 +146,7 @@ export const ChatProvider = ({ children }) => {
       setIsLoadingWorkspaces(false);
       setIsLoadingChannels(false);
       setWorkspaceDialog(null);
+      setDirectMessages([]);
       setOnlineUserIds(new Set());
       setWorkspaces([]);
       setSelectedWorkspace(null);
@@ -243,6 +247,39 @@ export const ChatProvider = ({ children }) => {
     setOnlineUserIds(new Set(userIdsArray));
   }, []);
 
+  // --- Direct messages ---
+  const loadDirectMessages = useCallback(async () => {
+    try {
+      setDirectMessages(await api.fetchDirectMessages());
+    } catch (err) {
+      console.error('Failed to load direct messages:', err.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isConnected) loadDirectMessages();
+  }, [isConnected, loadDirectMessages]);
+
+  // Open the conversation with a member of the current workspace, starting one if needed
+  const openDirectMessage = useCallback(async (userId) => {
+    const { workspaceId } = selection.current;
+    try {
+      const direct = await api.openDirectMessage(workspaceId, userId);
+      setDirectMessages((current) => [...current.filter((dm) => dm._id !== direct._id), direct]);
+      if (selection.current.workspaceId === workspaceId) selectChannel(direct._id);
+    } catch (err) {
+      showNotification(err.response?.data?.message || 'Could not open the conversation.', 'error');
+    }
+  }, [selectChannel, showNotification]);
+
+  // What's open right now: { name, user } where `user` is only set for direct messages
+  const conversation = useMemo(() => {
+    const direct = directMessages.find((dm) => dm._id === selectedChannelId);
+    if (direct) return { name: direct.user.username, user: direct.user };
+    const channel = channels.find((ch) => ch._id === selectedChannelId);
+    return channel ? { name: channel.name, user: null } : null;
+  }, [directMessages, channels, selectedChannelId]);
+
   // Reload channels and members after they changed on the server
   const refreshWorkspaces = useCallback(async () => {
     await fetchInitialWorkspaces(); // also switches away from a workspace we no longer belong to
@@ -286,13 +323,20 @@ export const ChatProvider = ({ children }) => {
       },
       channelPinsUpdated: updateChannelPins,
       onlineUsersUpdate: updateOnlineUsers,
-      workspaceUpdated: refreshWorkspaces,
+      workspaceUpdated: () => {
+        refreshWorkspaces();
+        loadDirectMessages();
+      },
+      channelActivity: ({ isDirect, channelId }) => {
+        // Someone messaged us for the first time
+        if (isDirect && !directMessages.some((dm) => dm._id === channelId)) loadDirectMessages();
+      },
     };
     Object.entries(handlers).forEach(([event, handler]) => socket.on(event, handler));
     return () => {
       Object.entries(handlers).forEach(([event, handler]) => socket.off(event, handler));
     };
-  }, [socket, addMessage, removeMessageFromState, updateChannelPins, updateOnlineUsers, refreshWorkspaces, selectedChannelId]);
+  }, [socket, addMessage, removeMessageFromState, updateChannelPins, updateOnlineUsers, refreshWorkspaces, loadDirectMessages, directMessages, selectedChannelId]);
 
   const openChannel = useCallback(async (workspaceId, channelId) => {
     if (selection.current.workspaceId !== workspaceId) await selectWorkspace(workspaceId);
@@ -340,6 +384,9 @@ export const ChatProvider = ({ children }) => {
     error,
     onlineUserIds,
     unreadCounts,
+    directMessages,
+    openDirectMessage,
+    conversation,
     socket,
     addMessage,
     workspaceDialog,

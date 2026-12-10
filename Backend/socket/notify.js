@@ -1,4 +1,5 @@
-// socket/notify.js — events for everyone in a workspace, whichever channel they have open.
+// socket/notify.js — events that reach people whichever channel they have open.
+import { audienceIds } from '../utils/directMessages.js';
 import { userRoom } from './rooms.js';
 
 const PREVIEW_LENGTH = 120;
@@ -10,12 +11,13 @@ const memberRooms = (workspace) =>
 export const emitChannelActivity = (io, { workspace, channel, message, mentionedUserIds }) => {
   const senderRoom = userRoom(message.sender._id);
   // Including the sender's room keeps the list non-empty: Socket.IO treats no rooms as "everyone".
-  io.to([senderRoom, ...memberRooms(workspace)])
+  io.to([senderRoom, ...audienceIds(workspace, channel).map(userRoom)])
     .except(senderRoom)
     .emit('channelActivity', {
       workspaceId: workspace.id,
       channelId: channel.id,
       channelName: channel.name,
+      isDirect: channel.isDirect,
       messageId: message.id,
       senderName: message.sender.username,
       preview: message.content.slice(0, PREVIEW_LENGTH),

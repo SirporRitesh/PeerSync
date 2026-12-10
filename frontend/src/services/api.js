@@ -147,6 +147,17 @@ export const deleteMessage = async (messageId) => {
   return response.data;
 };
 
+// --- Direct Messages ---
+export const fetchDirectMessages = async () => {
+  const response = await apiClient.get('/dms');
+  return response.data; // [{ _id, workspaceId, user }]; _id works as a channel ID everywhere
+};
+
+export const openDirectMessage = async (workspaceId, userId) => {
+  const response = await apiClient.post('/dms', { workspaceId, userId });
+  return response.data;
+};
+
 // --- Mentions ---
 export const fetchMentions = async () => {
   const response = await apiClient.get('/mentions');

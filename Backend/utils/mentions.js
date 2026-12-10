@@ -2,6 +2,7 @@
 import Mention from '../models/Mention.js';
 import User from '../models/User.js';
 import Workspace from '../models/Workspace.js';
+import { audienceIds } from './directMessages.js';
 
 const LIST_LIMIT = 30;
 const PREVIEW_LENGTH = 120;
@@ -27,20 +28,19 @@ const toClient = ({ mention, message, channel, workspace }) => ({
   messageId: message._id,
   channelId: channel._id,
   channelName: channel.name,
+  isDirect: channel.isDirect,
   workspaceId: workspace._id,
   workspaceName: workspace.name,
   senderName: message.sender?.username || 'Unknown user',
   preview: message.content.slice(0, PREVIEW_LENGTH),
 });
 
-// Stores a mention for each workspace member named in the message, except its sender.
+// Stores a mention for everyone named in the message who can see it, except its sender.
 // Returns [{ userId, mention }]. `message.sender` must be populated.
 export const recordMentions = async ({ workspace, channel, message }) => {
   if (!message.content.includes('@')) return [];
 
-  const memberIds = workspace.members
-    .map((member) => member.userId)
-    .filter((id) => id && !id.equals(message.sender._id));
+  const memberIds = audienceIds(workspace, channel).filter((id) => !id.equals(message.sender._id));
   const members = await User.find({ _id: { $in: memberIds } }).select('username');
   const mentioned = findMentionedUsernames(message.content, members.map((m) => m.username));
 
@@ -64,7 +64,7 @@ export const getMentions = async (userId) => {
       .sort({ _id: -1 })
       .limit(LIST_LIMIT)
       .populate({ path: 'message', populate: { path: 'sender', select: 'username' } })
-      .populate('channel', 'name')
+      .populate('channel', 'name isDirect')
       .populate('workspace', 'name'),
     Mention.countDocuments({ ...filter, read: false }),
   ]);

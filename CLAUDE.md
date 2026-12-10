@@ -1,5 +1,7 @@
 # PeerSync Project Rules
 - **Tech Stack:** MERN (React frontend in `frontend/`, Express + Socket.IO + MongoDB backend in `Backend/`).
+- **Purpose:** Built for live technical interview demos, not a public commercial launch. Keep implementations clean, reliable and visually sharp; don't over-engineer enterprise edge cases or add heavy deployment infrastructure.
+- **Tests:** `npm test` (API + sockets) and `npm run test:e2e` (browser) need a local MongoDB; run both before handing a milestone over.
 - **Workflow:** Work on one milestone at a time on a dedicated `feat/` branch. Never commit or push to `main` without explicit user approval after local testing.
 - **Branding (for M5+):** PeerSync is NOT a Slack replica—use a distinct modern web-chat color palette and custom PeerSync logo/SVG rather than Slack's purple/grid theme.
 - **Roadmap:**

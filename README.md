@@ -22,6 +22,10 @@ npm run dev                              # API on :5000, web app on :3000
 | `npm run check:db` | Test the MongoDB connection from `Backend/.env` |
 | `npm run build` | Production build of the frontend |
 | `npm start` | Start the backend with plain `node` |
+| `npm test` | API and Socket.IO tests (about 10 seconds) |
+| `npm run test:e2e` | Browser tests with several users and tabs (about 90 seconds) |
+
+The tests start their own servers on ports 5099 and 3099. They need a local MongoDB and only use the `peersync_test` database, which they erase; set `TEST_MONGO_URI` to use another server. The browser tests use your installed Chrome (`CHROME_PATH` if it isn't found).
 
 Optional frontend overrides live in `frontend/.env` (see `frontend/.env.example`).
 

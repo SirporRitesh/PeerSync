@@ -7,7 +7,7 @@ export default function PinLimitModal({ open, onClose, onConfirm }) {
       <DialogTitle>Pin Limit Reached</DialogTitle>
       <DialogContent>
         <Typography>
-          This channel already has 3 pinned messages. Do you want to replace the oldest pin?
+          This conversation already has 3 pinned messages. Do you want to replace the oldest pin?
         </Typography>
       </DialogContent>
       <DialogActions>

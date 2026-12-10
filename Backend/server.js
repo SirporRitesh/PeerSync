@@ -8,6 +8,7 @@ import connectDB from './config/db.js';
 import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import authRoutes from './routes/auth.js';
 import channelRoutes from './routes/channel.js';
+import directMessageRoutes from './routes/directMessages.js';
 import mentionRoutes from './routes/mentions.js';
 import messageRoutes from './routes/message.js';
 import starredMessagesRoutes from './routes/starredMessages.js';
@@ -38,6 +39,7 @@ app.use((req, res, next) => {
 // --- API routes ---
 app.use('/api/auth', authRoutes);
 app.use('/api/channels', channelRoutes);
+app.use('/api/dms', directMessageRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/mentions', mentionRoutes);
 app.use('/api/workspace', workspaceRoutes);

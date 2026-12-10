@@ -25,6 +25,8 @@ export default function Sidebar() {
     selectChannel,
     onlineUserIds,
     unreadCounts,
+    directMessages,
+    openDirectMessage,
     fetchInitialWorkspaces,
   } = useChat();
 
@@ -65,6 +67,7 @@ export default function Sidebar() {
         isLoadingWorkspaces={isLoadingWorkspaces}
         selectWorkspace={selectWorkspace}
         unreadCounts={unreadCounts}
+        directMessages={directMessages}
         {...sidebarUI}
       />
 
@@ -81,10 +84,17 @@ export default function Sidebar() {
         />
         <DirectMessagesSection
           selectedWorkspace={selectedWorkspace}
+          directMessages={directMessages}
+          selectedChannelId={selectedChannelId}
+          selectChannel={selectChannel}
+          onlineUserIds={onlineUserIds}
+          unreadCounts={unreadCounts}
           {...sidebarUI}
         />
         <MembersSection
           selectedWorkspace={selectedWorkspace}
+          currentUserId={user?.id}
+          openDirectMessage={openDirectMessage}
           onlineUserIds={onlineUserIds}
           {...sidebarUI}
         />

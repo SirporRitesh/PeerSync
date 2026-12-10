@@ -49,7 +49,7 @@ router.get('/messages/starred', verifyToken, asyncHandler(async (req, res) => {
       model: 'Message',
       populate: { path: 'sender', select: 'username _id' },
     },
-    { path: 'starredMessages.channelId', model: 'Channel', select: 'name _id workspace' },
+    { path: 'starredMessages.channelId', model: 'Channel', select: 'name _id workspace isDirect' },
   ]);
   const starred = [...user.starredMessages].sort((a, b) => b.starredAt - a.starredAt);
   res.status(200).json({ starred });

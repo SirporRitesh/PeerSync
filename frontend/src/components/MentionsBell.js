@@ -90,7 +90,8 @@ export default function MentionsBell() {
                 }}
               >
                 <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-                  <strong>{mention.senderName}</strong> in <strong>#{mention.channelName}</strong>:{' '}
+                  <strong>{mention.senderName}</strong> in{' '}
+                  {mention.isDirect ? 'a direct message' : <strong>#{mention.channelName}</strong>}:{' '}
                   {mention.preview}
                 </Typography>
                 <Typography variant="caption">

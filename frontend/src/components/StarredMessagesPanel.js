@@ -36,7 +36,7 @@ export default function StarredMessagesPanel({ open, onClose, onGoToMessage }) {
                 secondary={
                   <>
                     <Typography variant="caption">
-                      Channel: {star.messageId?.channel?.name || star.channelId?.name}
+                      {star.channelId?.isDirect ? 'Direct message' : `Channel: ${star.channelId?.name}`}
                     </Typography>
                     <Button
                       size="small"

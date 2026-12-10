@@ -9,8 +9,9 @@ export const assertObjectId = (id, label) => {
   if (!isId || !mongoose.isValidObjectId(id)) throw new HttpError(400, `Invalid ${label}`);
 };
 
-// Channels are open to everyone in their workspace. Channel.members only ever holds the
+// Normal channels are open to everyone in their workspace. Their `members` only ever holds the
 // creator (joining or leaving a workspace doesn't update it), so it can't decide access.
+// Direct messages are the exception: only the two people in `members` may see them.
 export const loadChannelAccess = async (channelId, userId) => {
   assertObjectId(channelId, 'channel ID');
 
@@ -22,7 +23,10 @@ export const loadChannelAccess = async (channelId, userId) => {
     'members.userId': userId,
     $or: [{ _id: channel.workspace }, { channels: channel._id }],
   });
-  if (!workspace) throw new HttpError(403, 'You are not a member of this channel');
+  const isParticipant = !channel.isDirect || channel.members.some((id) => id.equals(userId));
+  if (!workspace || !isParticipant) {
+    throw new HttpError(403, 'You are not a member of this channel');
+  }
 
   return { channel, workspace };
 };

@@ -46,6 +46,7 @@ export default function ChatWindow() {
     currentChannelPinnedMessages,
     addMessage,
     socket,
+    conversation,
     workspaces,
     isLoadingWorkspaces,
     highlightedMessageId,
@@ -118,15 +119,18 @@ export default function ChatWindow() {
   };
 
   // --- Permission Checks ---
-  const canPinMessages = () => {
+  const isWorkspaceAdmin = () => {
     if (!authUser || !selectedWorkspace || !selectedWorkspace.members) return false;
     const currentUserMember = selectedWorkspace.members.find(m => m?.userId?._id === authUser.id);
     return currentUserMember?.role === 'Admin';
   };
 
+  // In a direct message, either person can pin
+  const canPinMessages = () => Boolean(conversation?.user) || isWorkspaceAdmin();
+
   const canDeleteMessage = (messageSenderId) => {
     if (!authUser) return false;
-    return messageSenderId === authUser.id || canPinMessages();
+    return messageSenderId === authUser.id || (!conversation?.user && isWorkspaceAdmin());
   };
 
   // --- Pin/Unpin Logic ---
@@ -152,12 +156,13 @@ export default function ChatWindow() {
       }
     } else {
       try {
-        const response = await api.pinMessage(selectedChannelId, messageToToggle._id);
-        if (response && response.requiresConfirmation) {
+        await api.pinMessage(selectedChannelId, messageToToggle._id);
+      } catch (err) {
+        if (err.response?.data?.requiresConfirmation) {
           setPendingPinMessage(messageToToggle);
           setPinLimitModalOpen(true);
+          return;
         }
-      } catch (err) {
         console.error("Error pinning message:", err);
         alert(err.response?.data?.message || "Failed to pin message.");
       }
@@ -278,7 +283,11 @@ export default function ChatWindow() {
 
         {!hasNoWorkspace && !isLoadingMessages && !chatError && messages.length === 0 && (
           <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <Typography color="text.secondary">No messages yet. Start the conversation!</Typography>
+            <Typography color="text.secondary">
+              {conversation?.user
+                ? `This is the start of your conversation with ${conversation.name}. Say hi!`
+                : 'No messages yet. Start the conversation!'}
+            </Typography>
           </Box>
         )}
 
@@ -381,7 +390,11 @@ export default function ChatWindow() {
             fullWidth
             minRows={1}
             maxRows={10}
-            placeholder={selectedChannelId ? "Message..." : "Select a channel to send messages"}
+            placeholder={
+              conversation
+                ? `Message ${conversation.user ? '' : '#'}${conversation.name}`
+                : 'Select a channel to send messages'
+            }
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);

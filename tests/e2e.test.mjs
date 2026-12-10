@@ -1,0 +1,383 @@
+// tests/e2e.test.mjs — the real UI in Chrome, with several users and tabs. Run with: npm run test:e2e
+import assert from 'node:assert/strict';
+import { after, afterEach, before, test } from 'node:test';
+import {
+  collection,
+  createChannel,
+  createTeam,
+  objectId,
+  openDirect,
+  PASSWORD,
+  post,
+  setUp,
+  signToken,
+  signup,
+  sleep,
+  startServer,
+  stopServer,
+  tearDown,
+  unreadFor,
+  waitFor,
+} from './support/api.mjs';
+import { closeProfiles, newProfile, startBrowser, stopBrowser, Tab, takePageErrors } from './support/browser.mjs';
+
+const NOTIFY_MS = 1800; // longer than the app waits before notifying
+
+const signIn = async (user, profile) => {
+  const tab = await Tab.open(profile || (await newProfile()));
+  await tab.login(user, PASSWORD);
+  return tab;
+};
+
+before(async () => {
+  await setUp();
+  await startBrowser();
+});
+afterEach(async () => {
+  await closeProfiles();
+  assert.deepEqual(takePageErrors(), [], 'the page threw errors');
+});
+after(async () => {
+  await stopBrowser();
+  await tearDown();
+});
+
+test('messages, pins and new channels appear live', async () => {
+  const { ann, joe, workspaceId } = await createTeam();
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  assert.equal(await joeTab.title(), '# general');
+
+  await annTab.send('hello live');
+  await joeTab.waitForMessage('hello live', 2000);
+  assert.equal((await annTab.messages()).length, 1, 'the sender sees one copy');
+  await sleep(500);
+  assert.deepEqual(await unreadFor(joe), {}, 'the open channel counts as read');
+  await joeTab.click('general'); // already open
+  await sleep(300);
+  assert.deepEqual(await joeTab.messages(), ['hello live']);
+
+  const pinCount = () => joeTab.page.$$eval('[title="Go to message"]', (els) => els.length);
+  await annTab.messageAction('hello live', 'Pin');
+  await waitFor('the pin', async () => (await pinCount()) === 1);
+  await annTab.messageAction('hello live', 'Unpin');
+  await waitFor('the pin to go', async () => (await pinCount()) === 0);
+
+  await createChannel(ann, workspaceId, 'fresh');
+  await waitFor('the new channel', async () => (await joeTab.row('fresh')).exists);
+});
+
+test('sending keeps focus and order, and a failed message is not lost', async () => {
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  for (const text of ['one', 'two', 'three']) {
+    await tab.type(text);
+    await tab.page.keyboard.press('Enter');
+    assert.ok(await tab.inputHasFocus());
+  }
+  await waitFor('all three', async () => (await tab.messages()).length === 3);
+  assert.deepEqual(await tab.messages(), ['one', 'two', 'three']);
+
+  await tab.page.setRequestInterception(true);
+  const failSends = (req) =>
+    req.method() === 'POST' && req.url().endsWith('/messages') ? req.abort() : req.continue();
+  tab.page.on('request', failSends);
+  await tab.type('keep me');
+  await tab.page.keyboard.press('Enter');
+  await tab.waitForText('Failed to send message');
+  assert.equal(await tab.inputValue(), 'keep me');
+  tab.page.off('request', failSends);
+  await tab.page.setRequestInterception(false);
+  await tab.page.keyboard.press('Enter');
+  await tab.waitForMessage('keep me');
+});
+
+test('typing indicator is readable, even in a long channel', async () => {
+  const { ann, joe, general } = await createTeam();
+  for (let i = 0; i < 30; i += 1) await post(ann, general, `history ${i}`);
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  await joeTab.waitForMessage('history 29');
+  await annTab.waitForMessage('history 29');
+  const typing = `${ann.username} is typing…`;
+  const shown = async () => (await joeTab.visibleTyping()) === typing;
+  const hidden = async () => (await joeTab.visibleTyping()) === '';
+
+  await annTab.type('first');
+  await waitFor('typing', shown);
+  assert.equal(await annTab.visibleTyping(), '', 'not shown to the person typing');
+  await annTab.page.keyboard.press('Enter');
+  await annTab.page.keyboard.type('n'); // straight into the next message
+  await joeTab.waitForMessage('first');
+  await sleep(500);
+  assert.ok(await shown());
+  await annTab.page.keyboard.press('Backspace');
+  await waitFor('typing to clear', hidden, 1500);
+  await annTab.page.keyboard.type('gone quiet');
+  await waitFor('typing', shown);
+  await waitFor('typing to expire', hidden, 6000);
+});
+
+test('unread counts survive a refresh and stay in step across tabs', async () => {
+  const { ann, joe, dev } = await createTeam();
+  await post(ann, dev, 'while joe was away');
+  const profile = await newProfile();
+  const tab1 = await signIn(joe, profile);
+  const tab2 = await Tab.open(profile, '/workspace');
+  await tab1.waitForBadge('dev', 1);
+  await post(ann, dev, 'another');
+  await tab1.waitForBadge('dev', 2);
+  await tab2.waitForBadge('dev', 2);
+  await sleep(NOTIFY_MS);
+  assert.ok(!(await tab1.text()).includes('another'), 'no banner for normal messages');
+
+  await tab1.reload();
+  await tab1.waitForBadge('dev', 2);
+  await tab1.click('dev');
+  await tab1.waitForBadge('dev', 0);
+  await tab2.waitForBadge('dev', 0);
+});
+
+test('two accounts can share a browser, each in its own tab', async () => {
+  const { ann, joe } = await createTeam();
+  const profile = await newProfile();
+  const annTab = await Tab.open(profile);
+  const joeTab = await Tab.open(profile);
+  await annTab.login(ann, PASSWORD);
+  await joeTab.login(joe, PASSWORD);
+  await annTab.click('dev');
+  await annTab.reload();
+  await annTab.click('dev');
+  await annTab.send('from ann');
+  assert.equal(await annTab.page.$eval('[id^=message-] h6', (el) => el.innerText), ann.username);
+  await joeTab.waitForBadge('dev', 1);
+});
+
+test('presence follows tabs, logout and login', async () => {
+  const { ann, joe } = await createTeam();
+  const annTab = await signIn(ann);
+  await annTab.waitForPresence(joe.username, false);
+  const profile = await newProfile();
+  const tab1 = await signIn(joe, profile);
+  await annTab.waitForPresence(joe.username, true);
+  await tab1.waitForPresence(ann.username, true);
+
+  const tab2 = await Tab.open(profile, '/workspace');
+  await tab2.waitForPresence(ann.username, true);
+  await tab2.page.close();
+  await sleep(500);
+  assert.equal((await annTab.row(joe.username, 'members')).online, true);
+
+  const tab3 = await Tab.open(profile, '/workspace');
+  await tab3.waitUntilLoaded();
+  await tab3.openMenu('Log out');
+  await tab1.waitForElement('input[type=password]'); // the same account's other tab
+  await annTab.waitForPresence(joe.username, false);
+  await tab1.login(joe, PASSWORD);
+  await annTab.waitForPresence(joe.username, true);
+});
+
+test('an expired session returns to the login page', async () => {
+  const ann = await signup('ann', 'Alpha');
+  const tab = await Tab.open(await newProfile());
+  await tab.page.evaluate(
+    (token, user) => {
+      localStorage.setItem('token', token);
+      localStorage.setItem('userDetails', user);
+    },
+    signToken(ann, 6),
+    JSON.stringify(ann)
+  );
+  await tab.page.reload();
+  await tab.waitUntilLoaded();
+  await tab.waitForText('Your session has expired', 12000);
+});
+
+test('the bell counts, lists and opens mentions', async () => {
+  const { ann, joe, dev } = await createTeam();
+  const tab = await signIn(joe);
+  await post(ann, dev, 'nothing special');
+  await tab.waitForBadge('dev', 1);
+  assert.equal(await tab.bellCount(), 0);
+  await post(ann, dev, `ping @${joe.username}`);
+  await waitFor('the bell', async () => (await tab.bellCount()) === 1);
+  await tab.reload();
+  await waitFor('the bell after a refresh', async () => (await tab.bellCount()) === 1);
+
+  await tab.page.click('button[aria-label^=Mentions]');
+  await tab.waitForText(`ping @${joe.username}`);
+  await waitFor('the bell to clear', async () => (await tab.bellCount()) === 0);
+  await tab.page.click('[data-testid=mentions-list] li');
+  await waitFor('the highlighted message', () => tab.isHighlighted('ping @'));
+  assert.equal(await tab.title(), '# dev');
+});
+
+test('desktop notifications: only for mentions and direct messages, only when away', async () => {
+  const { ann, joe, workspaceId, dev } = await createTeam();
+  const tab = await signIn(joe);
+  await post(ann, dev, `visible @${joe.username}`);
+  await tab.waitForBadge('dev', 1);
+  await sleep(NOTIFY_MS);
+  await tab.setVisibility('hidden');
+  await post(ann, dev, 'ordinary');
+  await post(ann, dev, `hey @${joe.username}`);
+  const direct = await openDirect(ann, joe, workspaceId);
+  await post(ann, direct, 'psst');
+
+  await waitFor('two notifications', async () => (await tab.notifications()).length === 2);
+  await sleep(500);
+  assert.deepEqual(await tab.notifications(), [
+    { title: `${ann.username} in #dev`, body: `hey @${joe.username}` },
+    { title: ann.username, body: 'psst' },
+  ]);
+  await tab.page.evaluate(() => window.notifications[1].click());
+  await tab.setVisibility('visible');
+  await tab.waitForMessage('psst');
+});
+
+test('pins: the limit offers to replace the oldest, and a pin leads to its message', async () => {
+  const { ann, general } = await createTeam();
+  for (const text of ['pin 1', 'pin 2', 'pin 3', 'pin 4']) await post(ann, general, text);
+  const tab = await signIn(ann);
+  await tab.waitForMessage('pin 4');
+  const pins = () => tab.page.$$eval('[title="Go to message"]', (els) => els.map((el) => el.innerText.trim()));
+  for (const text of ['pin 1', 'pin 2', 'pin 3']) {
+    await tab.messageAction(text, 'Pin');
+    await waitFor(`${text} pinned`, async () => (await pins()).includes(text));
+  }
+
+  await tab.messageAction('pin 4', 'Pin');
+  await tab.waitForText('Pin Limit Reached');
+  await tab.click('Cancel');
+  await waitFor('the dialog to close', async () => !(await tab.text()).includes('Pin Limit Reached'));
+  assert.deepEqual(await pins(), ['pin 1', 'pin 2', 'pin 3']);
+  await tab.messageAction('pin 4', 'Pin');
+  await tab.waitForText('Pin Limit Reached');
+  await tab.click('Replace Oldest');
+  await waitFor('the replaced pin', async () => (await pins()).join() === 'pin 2,pin 3,pin 4');
+
+  for (let i = 0; i < 25; i += 1) await post(ann, general, `filler ${i}`);
+  await tab.waitForMessage('filler 24');
+  await sleep(800); // scrolling down
+  await tab.page.click('[title="Go to message"]');
+  await waitFor('the highlighted message', () => tab.isHighlighted('pin 2'));
+});
+
+test('direct messages: start from the member list and chat live', async () => {
+  const { ann, joe } = await createTeam();
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+
+  await annTab.click(`${ann.username} (you)`, 'members'); // does nothing
+  await annTab.click(joe.username, 'members');
+  await annTab.waitForText(`This is the start of your conversation with ${joe.username}`);
+  assert.equal(await annTab.title(), joe.username);
+  assert.equal((await joeTab.row(ann.username, 'directs')).exists, false);
+
+  await annTab.send('hi joe');
+  await joeTab.waitForBadge(ann.username, 1, 'directs');
+  assert.equal((await joeTab.row(ann.username, 'directs')).online, true);
+  assert.ok(!(await joeTab.messages()).includes('hi joe'), 'stays out of the open channel');
+  await joeTab.reload();
+  await joeTab.waitForBadge(ann.username, 1, 'directs');
+
+  await joeTab.click(ann.username, 'directs');
+  await joeTab.waitForMessage('hi joe');
+  await joeTab.waitForBadge(ann.username, 0, 'directs');
+  await joeTab.type('hey');
+  await waitFor('typing', async () => (await annTab.visibleTyping()) === `${joe.username} is typing…`);
+  await joeTab.page.keyboard.press('Enter');
+  await annTab.waitForMessage('hey', 2000);
+
+  await joeTab.click(ann.username, 'members'); // reopens the same conversation
+  await sleep(500);
+  assert.deepEqual(await joeTab.messages(), ['hi joe', 'hey']);
+  await joeTab.messageAction('hi joe', 'Pin'); // joe isn't an admin
+  await waitFor('the pin on the other side', () => annTab.page.$('[title="Go to message"]'));
+});
+
+test('direct messages: unread ones show on the workspace menu', async () => {
+  const { ann, joe, workspaceId } = await createTeam();
+  const direct = await openDirect(ann, joe, workspaceId);
+  const tab = await signIn(joe);
+  await tab.openMenu('Create Workspace');
+  await tab.fill('#workspace-dialog-input', 'Joe HQ');
+  await tab.page.keyboard.press('Enter');
+  await waitFor('the new workspace', async () => (await tab.workspace()) === 'Joe HQ');
+  assert.equal((await tab.row(ann.username, 'directs')).exists, false, 'conversations stay in their workspace');
+  await post(ann, direct, 'over here');
+  await sleep(500);
+  await tab.openMenu();
+  await tab.waitForBadge('Alpha', 1);
+});
+
+test('reconnects after a server restart and catches up', async () => {
+  const { ann, joe, workspaceId, general, dev } = await createTeam();
+  const direct = await openDirect(ann, joe, workspaceId);
+  await post(ann, direct, 'before');
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  await annTab.send('before the restart');
+  await joeTab.waitForMessage('before the restart');
+
+  await stopServer();
+  const missed = (channel, content) => ({
+    content,
+    channel: objectId(channel),
+    sender: objectId(ann.id),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  await collection('messages').insertMany([missed(general, 'missed'), missed(dev, 'm'), missed(direct, 'm')]);
+  await sleep(1500);
+  await startServer();
+
+  await joeTab.waitForMessage('missed', 15000);
+  await joeTab.waitForBadge('dev', 1);
+  await joeTab.waitForBadge(ann.username, 2, 'directs');
+  await annTab.waitForMessage('missed', 15000);
+  await annTab.send('back again');
+  await joeTab.waitForMessage('back again', 3000);
+  await joeTab.waitForPresence(ann.username, true);
+});
+
+test('leaving the last workspace still offers a way forward', async () => {
+  const { ann, joe } = await createTeam();
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  await joeTab.openMenu('Leave Workspace');
+  await joeTab.waitForText('Workspace Left');
+  await waitFor('joe to leave the member list', async () => !(await annTab.row(joe.username, 'members')).exists);
+  await joeTab.click('Join with invite code');
+  await joeTab.fill('#workspace-dialog-input', 'NOPE');
+  await joeTab.page.keyboard.press('Enter');
+  await joeTab.waitForText('Invalid invite code');
+  await joeTab.page.keyboard.press('Escape');
+  await joeTab.reload();
+  await joeTab.waitForText('You’re not in a workspace yet');
+
+  await joeTab.click('Join workspace');
+  await joeTab.fill('#workspace-dialog-input', ann.workspace.inviteCode.toLowerCase());
+  await joeTab.page.keyboard.press('Enter');
+  await waitFor('joe to be back', async () => (await joeTab.workspace()) === 'Alpha');
+  await annTab.waitForPresence(joe.username, true);
+});
+
+test('signing up lands in the new or joined workspace', async () => {
+  const owner = await signup('owner', 'Alpha');
+  for (const [action, field, value, expected] of [
+    ['create', 'workspaceName', 'Cat HQ', 'Cat HQ'],
+    ['join', 'inviteCode', owner.workspace.inviteCode, 'Alpha'],
+  ]) {
+    const tab = await Tab.open(await newProfile(), '/signup');
+    const name = `new${action}`;
+    await tab.fill('input[name=firstName]', name);
+    await tab.fill('input[name=lastName]', 'Test');
+    await tab.fill('input[name=username]', name);
+    await tab.fill('input[name=email]', `${name}@example.com`);
+    await tab.fill('input[name=password]', PASSWORD);
+    await tab.fill('input[name=confirmPassword]', PASSWORD);
+    await tab.page.click(`input[type=radio][value=${action}]`);
+    await tab.fill(`input[name=${field}]`, value);
+    await tab.page.keyboard.press('Enter');
+    await waitFor(`workspace ${expected}`, async () => (await tab.workspace()) === expected);
+    await sleep(1000); // it must also stay there
+    assert.equal(await tab.workspace(), expected);
+    assert.equal(await tab.title(), '# general');
+  }
+});

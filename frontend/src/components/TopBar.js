@@ -7,17 +7,18 @@ import {
   Box,
   Avatar,
   IconButton,
-  Button, // Use button for clickable text
   AvatarGroup // Import AvatarGroup
 } from '@mui/material';
 import HeadsetIcon from '@mui/icons-material/Headset'; // Huddle/Call icon
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'; // Details icon
-import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown'; // Dropdown arrow
 import StarIcon from '@mui/icons-material/Star';
+import { useChat } from '../contexts/ChatContext';
 import MentionsBell from './MentionsBell';
+import PresenceDot from './PresenceDot';
 import StarredMessagesPanel from './StarredMessagesPanel';
 
 export default function TopBar() {
+  const { conversation, onlineUserIds } = useChat();
   const [starredOpen, setStarredOpen] = useState(false);
 
   // Dummy participant data
@@ -41,23 +42,19 @@ export default function TopBar() {
         }}
       >
         <Toolbar sx={{ justifyContent: 'space-between', minHeight: '50px !important' }}> {/* Adjust height */}
-          {/* Left Side: Channel Name and Pinned Items */}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <Button
-              variant="text"
-              color="inherit"
-              endIcon={<KeyboardArrowDownIcon />}
-              sx={{ textTransform: 'none', fontWeight: 'bold', fontSize: '1.05rem', p:0, '&:hover': {bgcolor: 'transparent'} }}
-            >
-              # general
-            </Button>
-            {/* Placeholder for Pinned/Resources - Style as needed */}
-            <Typography variant="body2" color="text.secondary">
-              3 Pinned
-            </Typography>
-             <Typography variant="body2" color="text.secondary">
-              Resources
-            </Typography>
+          {/* Left Side: the open channel or person. Offset by the width of the fixed sidebar. */}
+          <Box data-testid="conversation-title" sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: '280px', minWidth: 0 }}>
+            {conversation?.user && <PresenceDot isOnline={onlineUserIds.has(conversation.user._id)} />}
+            {conversation && (
+              <Typography variant="h6" noWrap>
+                {conversation.user ? conversation.name : `# ${conversation.name}`}
+              </Typography>
+            )}
+            {conversation?.user && (
+              <Typography variant="body2" color="text.secondary" noWrap>
+                {conversation.user.firstName} {conversation.user.lastName}
+              </Typography>
+            )}
           </Box>
 
           {/* Right Side: Participants and Actions */}
