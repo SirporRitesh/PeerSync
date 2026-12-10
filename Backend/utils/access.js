@@ -1,0 +1,28 @@
+// utils/access.js — membership checks shared by the REST routes and Socket.IO.
+import mongoose from 'mongoose';
+import Channel from '../models/Channel.js';
+import Workspace from '../models/Workspace.js';
+import HttpError from './httpError.js';
+
+export const assertObjectId = (id, label) => {
+  const isId = id instanceof mongoose.Types.ObjectId || typeof id === 'string';
+  if (!isId || !mongoose.isValidObjectId(id)) throw new HttpError(400, `Invalid ${label}`);
+};
+
+// Channels are open to everyone in their workspace. Channel.members only ever holds the
+// creator (joining or leaving a workspace doesn't update it), so it can't decide access.
+export const requireChannelAccess = async (channelId, userId) => {
+  assertObjectId(channelId, 'channel ID');
+
+  const channel = await Channel.findById(channelId);
+  if (!channel) throw new HttpError(404, 'Channel not found');
+
+  // Also match on Workspace.channels, in case an older channel has no valid workspace reference.
+  const isMember = await Workspace.exists({
+    'members.userId': userId,
+    $or: [{ _id: channel.workspace }, { channels: channel._id }],
+  });
+  if (!isMember) throw new HttpError(403, 'You are not a member of this channel');
+
+  return channel;
+};

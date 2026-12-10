@@ -1,253 +1,171 @@
 // routes/workspaceRoutes.js
 import express from 'express';
-import mongoose from 'mongoose';
 import User from '../models/User.js';
-import Workspace from '../models/Workspace.js'; // Correct import
-import authenticateUser from '../middlewares/authenticateUser.js';
+import Workspace from '../models/Workspace.js';
+import { verifyToken } from '../middlewares/authMiddleware.js';
+import { channelRoom, userRoom } from '../socket/rooms.js';
+import { assertObjectId } from '../utils/access.js';
+import asyncHandler from '../utils/asyncHandler.js';
+import HttpError from '../utils/httpError.js';
 
 const router = express.Router();
 
 // Utility to generate a random invite code
-const generateInviteCode = () => {
-  return Math.random().toString(36).substring(2, 10).toUpperCase();
+const generateInviteCode = () => Math.random().toString(36).substring(2, 10).toUpperCase();
+
+const findMember = (workspace, userId) =>
+  workspace.members.find((member) => member.userId.equals(userId));
+
+const requireWorkspace = async (workspaceId) => {
+  assertObjectId(workspaceId, 'workspace ID');
+  const workspace = await Workspace.findById(workspaceId);
+  if (!workspace) throw new HttpError(404, 'Workspace not found');
+  return workspace;
+};
+
+const requireWorkspaceMember = async (workspaceId, userId) => {
+  const workspace = await requireWorkspace(workspaceId);
+  if (!findMember(workspace, userId)) {
+    throw new HttpError(403, 'You are not a member of this workspace');
+  }
+  return workspace;
 };
 
 // Fetch all workspaces for the authenticated user
-router.get('/', authenticateUser, async (req, res) => {
-  try {
-    const workspaces = await Workspace.find({ 'members.userId': req.user._id })
-      .populate('channels')
-      .populate('members.userId', 'email');
-    res.status(200).json(workspaces); // Returns an array of workspaces
-  } catch (err) {
-    console.error('Error fetching workspaces:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
+router.get('/', verifyToken, asyncHandler(async (req, res) => {
+  const workspaces = await Workspace.find({ 'members.userId': req.user._id })
+    .populate('channels')
+    .populate('members.userId', 'email');
+  res.status(200).json(workspaces);
+}));
 
 // Create a new workspace
-router.post('/', authenticateUser, async (req, res) => {
-  try {
-    if (!req.user) {
-      console.log('req.user is undefined');
-      return res.status(401).json({ message: 'User not authenticated' });
-    }
+router.post('/', verifyToken, asyncHandler(async (req, res) => {
+  const { name, description } = req.body;
+  if (!name) throw new HttpError(400, 'Workspace name is required');
 
-    const { name, description } = req.body;
-    if (!name) {
-      return res.status(400).json({ message: 'Workspace name is required' });
-    }
-
-    const workspace = new Workspace({
-      name,
-      description,
-      createdBy: req.user._id,
-      inviteCode: generateInviteCode(),
-      members: [{ userId: req.user._id, role: 'Admin' }],
-      channels: [],
-    });
-
-    const savedWorkspace = await workspace.save();
-    console.log('Workspace created:', savedWorkspace);
-    res.status(201).json({ message: 'Workspace created', workspace: savedWorkspace });
-  } catch (err) {
-    console.error('Error creating workspace:', err);
-    res.status(500).json({ message: 'Server error', error: err.message });
-  }
-});
+  const workspace = await Workspace.create({
+    name,
+    description,
+    createdBy: req.user._id,
+    inviteCode: generateInviteCode(),
+    members: [{ userId: req.user._id, role: 'Admin' }],
+    channels: [],
+  });
+  res.status(201).json({ message: 'Workspace created', workspace });
+}));
 
 // Fetch workspace details
-router.get('/:id', authenticateUser, async (req, res) => {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-    return res.status(400).json({ message: 'Invalid workspace ID' });
-  }
-  try {
-    const workspace = await Workspace.findById(req.params.id)
-      .populate('channels') // Ensure this populates the channels
-      .populate('members.userId', 'username firstName lastName email _id'); // Populate more user fields
-
-    if (!workspace) {
-      return res.status(404).json({ message: 'Workspace not found' });
-    }
-
-    // Log populated channels for debugging
-    console.log(`API GET /workspace/:id Sending workspace with channels: ${JSON.stringify(workspace.channels, null, 2)}`);
-
-    res.status(200).json(workspace);
-  } catch (err) {
-    console.error('Error fetching workspace:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
+router.get('/:id', verifyToken, asyncHandler(async (req, res) => {
+  const workspace = await requireWorkspaceMember(req.params.id, req.user._id);
+  await workspace.populate([
+    { path: 'channels' },
+    { path: 'members.userId', select: 'username firstName lastName email _id' },
+  ]);
+  res.status(200).json(workspace);
+}));
 
 // Get channels
-router.get('/:id/channels', authenticateUser, async (req, res) => {
-  try {
-    const workspace = await Workspace.findOne({ _id: req.params.id }).populate('channels');
-    if (!workspace) {
-      return res.status(404).json({ message: 'Workspace not found' });
-    }
-    if (!workspace.members.some(member => member.userId.toString() === req.user._id.toString())) {
-      return res.status(403).json({ message: 'You are not a member of this workspace' });
-    }
-    res.status(200).json(workspace.channels);
-  } catch (err) {
-    console.error('Error fetching channels:', err);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
+router.get('/:id/channels', verifyToken, asyncHandler(async (req, res) => {
+  const workspace = await requireWorkspaceMember(req.params.id, req.user._id);
+  await workspace.populate('channels');
+  res.status(200).json(workspace.channels);
+}));
 
-// Invite user
-router.post('/invite', authenticateUser, async (req, res) => {
+// Join a specific workspace with its ID and invite code
+router.post('/invite', verifyToken, asyncHandler(async (req, res) => {
   const { workspaceId, inviteCode } = req.body;
+  assertObjectId(workspaceId, 'workspace ID');
+  // Must be a string: an object such as { "$ne": null } would match any invite code
+  if (typeof inviteCode !== 'string') throw new HttpError(400, 'Invite code is required');
 
-  try {
-    console.log('Invite request:', { workspaceId, inviteCode });
-    const userId = req.user._id;
-    console.log('Authenticated user ID:', userId);
-    const workspace = await Workspace.findOne({ _id: workspaceId, inviteCode });
-    console.log('Workspace found:', workspace);
-
-    if (!workspace) {
-      return res.status(400).json({ message: 'Invalid invite code or workspace not found' });
-    }
-
-    if (workspace.members.some(member => member.userId.toString() === userId.toString())) {
-      return res.status(400).json({ message: 'You are already a member of this workspace' });
-    }
-
-    workspace.members.push({ userId, role: 'Member' });
-    await workspace.save();
-
-    res.status(200).json({ message: 'You have successfully joined the workspace' });
-  } catch (err) {
-    console.error('Error inviting user:', err);
-    res.status(500).json({ message: 'Server error' });
+  const workspace = await Workspace.findOne({ _id: workspaceId, inviteCode });
+  if (!workspace) throw new HttpError(400, 'Invalid invite code or workspace not found');
+  if (findMember(workspace, req.user._id)) {
+    throw new HttpError(400, 'You are already a member of this workspace');
   }
-});
 
-// Join workspace
-router.post('/join', authenticateUser, async (req, res) => {
+  workspace.members.push({ userId: req.user._id, role: 'Member' });
+  await workspace.save();
+  res.status(200).json({ message: 'You have successfully joined the workspace' });
+}));
+
+// Join a workspace with just an invite code
+router.post('/join', verifyToken, asyncHandler(async (req, res) => {
   const { inviteCode } = req.body;
+  if (typeof inviteCode !== 'string') throw new HttpError(400, 'Invite code is required');
 
-  // add to channel missing
-  try {
-    const userId = req.user._id;
-    const workspace = await Workspace.findOne({ inviteCode: inviteCode.toUpperCase() });
-
-    if (!workspace) {
-      return res.status(400).json({ message: 'Invalid invite code or workspace not found' });
-    }
-    if (workspace.members.some(member => member.userId.equals(userId))) {
-      return res.status(400).json({ message: 'You are already a member of this workspace' });
-    }
-
-    workspace.members.push({ userId, role: 'Member' });
-    await workspace.save();
-
-    // Return the joined workspace so frontend can update context if needed
-    const populatedWorkspace = await Workspace.findById(workspace._id)
-      .populate('channels')
-      .populate('members.userId', 'username _id firstName lastName');
-    res.status(200).json({ message: 'Successfully joined workspace', workspace: populatedWorkspace });
-  } catch (err) {
-    console.error('Error joining workspace:', err);
-    res.status(500).json({ message: 'Server error' });
+  const workspace = await Workspace.findOne({ inviteCode: inviteCode.toUpperCase() });
+  if (!workspace) throw new HttpError(400, 'Invalid invite code or workspace not found');
+  if (findMember(workspace, req.user._id)) {
+    throw new HttpError(400, 'You are already a member of this workspace');
   }
-});
+
+  workspace.members.push({ userId: req.user._id, role: 'Member' });
+  await workspace.save();
+
+  // Return the joined workspace so the frontend can update its context if needed
+  await workspace.populate([
+    { path: 'channels' },
+    { path: 'members.userId', select: 'username _id firstName lastName' },
+  ]);
+  res.status(200).json({ message: 'Successfully joined workspace', workspace });
+}));
 
 // Add user to workspace by username or email (admin only)
-router.post('/:workspaceId/members/add', authenticateUser, async (req, res) => {
-  const { workspaceId } = req.params;
+router.post('/:workspaceId/members/add', verifyToken, asyncHandler(async (req, res) => {
   const { identifier } = req.body; // username or email
-  const adminUserId = req.user._id;
-
-  try {
-    const workspace = await Workspace.findById(workspaceId);
-    if (!workspace) return res.status(404).json({ message: 'Workspace not found.' });
-
-    // Check if requester is an admin
-    const isAdmin = workspace.members.some(
-      member => member.userId.equals(adminUserId) && member.role === 'Admin'
-    );
-    if (!isAdmin) return res.status(403).json({ message: 'Only admins can add members.' });
-
-    const userToAdd = await User.findOne({
-      $or: [
-        { email: identifier.toLowerCase() },
-        { username: identifier.toLowerCase() }
-      ]
-    });
-
-    if (!userToAdd) return res.status(404).json({ message: 'User not found.' });
-
-    if (workspace.members.some(member => member.userId.equals(userToAdd._id))) {
-      return res.status(400).json({ message: 'User is already a member of this workspace.' });
-    }
-
-    workspace.members.push({ userId: userToAdd._id, role: 'Member' });
-    await workspace.save();
-
-    const populatedWorkspace = await Workspace.findById(workspaceId)
-      .populate('channels')
-      .populate('members.userId', 'username _id firstName lastName email');
-
-    res.status(200).json({ message: `User ${userToAdd.username} added to workspace.`, workspace: populatedWorkspace });
-  } catch (err) {
-    console.error("Error adding member to workspace:", err);
-    res.status(500).json({ message: 'Server error' });
+  if (typeof identifier !== 'string' || !identifier.trim()) {
+    throw new HttpError(400, 'Username or email is required.');
   }
-});
+
+  const workspace = await requireWorkspace(req.params.workspaceId);
+  if (findMember(workspace, req.user._id)?.role !== 'Admin') {
+    throw new HttpError(403, 'Only admins can add members.');
+  }
+
+  const lookup = identifier.trim().toLowerCase();
+  const userToAdd = await User.findOne({ $or: [{ email: lookup }, { username: lookup }] });
+  if (!userToAdd) throw new HttpError(404, 'User not found.');
+  if (findMember(workspace, userToAdd._id)) {
+    throw new HttpError(400, 'User is already a member of this workspace.');
+  }
+
+  workspace.members.push({ userId: userToAdd._id, role: 'Member' });
+  await workspace.save();
+
+  await workspace.populate([
+    { path: 'channels' },
+    { path: 'members.userId', select: 'username _id firstName lastName email' },
+  ]);
+  res.status(200).json({ message: `User ${userToAdd.username} added to workspace.`, workspace });
+}));
 
 // Leave a workspace
-router.delete('/:workspaceId/members/me', authenticateUser, async (req, res) => {
-  const { workspaceId } = req.params;
+router.delete('/:workspaceId/members/me', verifyToken, asyncHandler(async (req, res) => {
   const userId = req.user._id;
+  const workspace = await requireWorkspace(req.params.workspaceId);
 
-  try {
-    console.log(`[API Leave Workspace] User ${userId} attempting to leave workspace ${workspaceId}`);
-    const workspace = await Workspace.findById(workspaceId);
+  const member = findMember(workspace, userId);
+  if (!member) throw new HttpError(404, 'You are not a member of this workspace.');
 
-    if (!workspace) {
-      console.log(`[API Leave Workspace] Workspace not found: ${workspaceId}`);
-      return res.status(404).json({ message: "Workspace not found." });
-    }
-
-    // Check if user is the creator/only admin (policy: cannot leave if last admin)
-    const isAdmin = workspace.members.some(m => m.userId.equals(userId) && m.role === 'Admin');
-    const adminCount = workspace.members.filter(m => m.role === 'Admin').length;
-
-    if (isAdmin && adminCount <= 1 && workspace.members.length > 1) {
-      console.log(`[API Leave Workspace] User ${userId} is the last admin of workspace ${workspaceId}`);
-      return res.status(400).json({ message: "You cannot leave as you are the only admin. Assign another admin first or delete the workspace." });
-    }
-
-    // Remove the member
-    const updateResult = await Workspace.updateOne(
-      { _id: workspaceId },
-      { $pull: { members: { userId: userId } } }
+  // The last admin can't leave while other members remain
+  const adminCount = workspace.members.filter((m) => m.role === 'Admin').length;
+  if (member.role === 'Admin' && adminCount <= 1 && workspace.members.length > 1) {
+    throw new HttpError(
+      400,
+      'You cannot leave as you are the only admin. Assign another admin first or delete the workspace.'
     );
-
-    if (updateResult.modifiedCount === 0) {
-      console.log(`[API Leave Workspace] User ${userId} was not found in members list of ${workspaceId} or already removed.`);
-      return res.status(404).json({ message: "You are not a member of this workspace." });
-    }
-
-    console.log(`[API Leave Workspace] User ${userId} successfully removed from workspace ${workspaceId}`);
-
-    // Optional: If last member leaves, delete workspace
-    // const updatedWorkspace = await Workspace.findById(workspaceId);
-    // if (updatedWorkspace && updatedWorkspace.members.length === 0) {
-    //   await Workspace.findByIdAndDelete(workspaceId);
-    //   console.log(`[API Leave Workspace] Workspace ${workspaceId} deleted as last member left.`);
-    // }
-
-    res.status(200).json({ message: "Successfully left the workspace." });
-
-  } catch (err) {
-    console.error("[API Leave Workspace] Error:", err);
-    res.status(500).json({ message: "Server error while leaving workspace." });
   }
-});
+
+  await Workspace.updateOne({ _id: workspace._id }, { $pull: { members: { userId } } });
+
+  // Access is only checked on join, so drop the user's open sockets from this workspace's rooms
+  if (workspace.channels.length) {
+    req.io.in(userRoom(userId)).socketsLeave(workspace.channels.map(channelRoom));
+  }
+
+  res.status(200).json({ message: 'Successfully left the workspace.' });
+}));
 
 export default router;

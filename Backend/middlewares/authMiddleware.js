@@ -1,40 +1,30 @@
 // middlewares/authMiddleware.js
 import jwt from 'jsonwebtoken';
+import env from '../config/env.js';
 import User from '../models/User.js';
+import asyncHandler from '../utils/asyncHandler.js';
+import HttpError from '../utils/httpError.js';
 
-export const verifyToken = async (req, res, next) => {
+// Shared by the REST middleware below and the Socket.IO handshake.
+export const decodeToken = (token) => {
   try {
-
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) {
-      console.log('No token provided');
-      return res.status(401).json({ message: 'Authorization token required' });
-    }
-
-    let decoded; // Declare the variable
-    try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET, {
-        clockTolerance: 10, // Allow a 10-second skew
-      });
-    } catch (err) {
-      if (err.name === 'TokenExpiredError') {
-        console.error('Token has expired:', err.message);
-        return res.status(403).json({ message: 'Token has expired' });
-      }
-      console.error('JWT Verification Error:', err.message);
-      return res.status(403).json({ message: 'Invalid or expired token' });
-    }
-
-    const user = await User.findById(decoded.userId);
-    if (!user) {
-      console.log('User not found for ID:', decoded.userId);
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    req.user = user;
-    next();
+    return jwt.verify(token, env.jwtSecret, { clockTolerance: 10 }); // seconds of clock skew
   } catch (err) {
-    console.error('Error in verifyToken middleware:', err.message);
-    res.status(403).json({ message: 'Invalid or expired token' });
+    throw new HttpError(
+      403,
+      err.name === 'TokenExpiredError' ? 'Token has expired' : 'Invalid or expired token'
+    );
   }
 };
+
+export const verifyToken = asyncHandler(async (req, res, next) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) throw new HttpError(401, 'Authorization token required');
+
+  const { userId } = decodeToken(token);
+  const user = await User.findById(userId);
+  if (!user) throw new HttpError(404, 'User not found');
+
+  req.user = user;
+  next();
+});

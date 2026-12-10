@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import Workspace from './Workspace.js';
 import Channel from './Channel.js';
+import HttpError from '../utils/httpError.js';
 
 const userSchema = new mongoose.Schema({
   firstName: { type: String, required: true, trim: true },
@@ -25,18 +26,22 @@ userSchema.statics.signup = async function (userData) {
   const { firstName, lastName, username, email, password, workspaceName } = userData;
 
   // Validate core user fields
-  if (!firstName || !lastName || !username || !email || !password) {
-    throw new Error('First name, last name, username, email, and password are required.');
+  const required = [firstName, lastName, username, email, password];
+  if (required.some((value) => !value || typeof value !== 'string')) {
+    throw new HttpError(400, 'First name, last name, username, email, and password are required.');
+  }
+  if (workspaceName && typeof workspaceName !== 'string') {
+    throw new HttpError(400, 'Workspace name must be text.');
   }
 
   const existingUserByEmail = await this.findOne({ email });
   const existingUserByUsername = await this.findOne({ username });
 
   if (existingUserByEmail) {
-    throw new Error('Email already exists');
+    throw new HttpError(400, 'Email already exists');
   }
   if (existingUserByUsername) {
-    throw new Error('Username already taken');
+    throw new HttpError(400, 'Username already taken');
   }
 
   const salt = await bcrypt.genSalt(10);
@@ -109,15 +114,18 @@ userSchema.statics.signup = async function (userData) {
 };
 
 userSchema.statics.login = async function (email, password) {
+  if (typeof email !== 'string' || typeof password !== 'string') {
+    throw new HttpError(400, 'Email and password are required');
+  }
   const sanitizedEmail = email.trim().toLowerCase();
   const user = await this.findOne({ email: sanitizedEmail });
   if (!user) {
-    throw new Error('Invalid credentials');
+    throw new HttpError(400, 'Invalid credentials');
   }
 
   const isMatch = await bcrypt.compare(password, user.password);
   if (!isMatch) {
-    throw new Error('Invalid credentials');
+    throw new HttpError(400, 'Invalid credentials');
   }
 
   const token = jwt.sign(
