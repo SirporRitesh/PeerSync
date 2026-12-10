@@ -33,7 +33,7 @@ export const getUnreadCounts = async (userId) => {
   if (!unreadFilters.length) return {};
 
   const counts = await Message.aggregate([
-    { $match: { $or: unreadFilters, sender: { $ne: userId } } },
+    { $match: { $or: unreadFilters, sender: { $ne: userId }, parentMessageId: null } }, // replies live in threads
     { $group: { _id: '$channel', count: { $sum: 1 } } },
   ]);
   return Object.fromEntries(counts.map(({ _id, count }) => [_id, count]));

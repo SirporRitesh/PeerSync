@@ -26,6 +26,7 @@ const toClient = ({ mention, message, channel, workspace }) => ({
   read: mention.read,
   createdAt: mention.createdAt,
   messageId: message._id,
+  parentMessageId: message.parentMessageId || null, // set when the mention is in a thread reply
   channelId: channel._id,
   channelName: channel.name,
   isDirect: channel.isDirect,
@@ -36,11 +37,15 @@ const toClient = ({ mention, message, channel, workspace }) => ({
 });
 
 // Stores a mention for everyone named in the message who can see it, except its sender.
+// After an edit, people the message already mentioned aren't notified again.
 // Returns [{ userId, mention }]. `message.sender` must be populated.
-export const recordMentions = async ({ workspace, channel, message }) => {
+export const recordMentions = async ({ workspace, channel, message, isEdit = false }) => {
   if (!message.content.includes('@')) return [];
 
-  const memberIds = audienceIds(workspace, channel).filter((id) => !id.equals(message.sender._id));
+  const notified = isEdit ? await Mention.find({ message: message._id }).distinct('user') : [];
+  const memberIds = audienceIds(workspace, channel).filter(
+    (id) => !id.equals(message.sender._id) && !notified.some((n) => n.equals(id))
+  );
   const members = await User.find({ _id: { $in: memberIds } }).select('username');
   const mentioned = findMentionedUsernames(message.content, members.map((m) => m.username));
 

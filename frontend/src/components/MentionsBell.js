@@ -46,7 +46,7 @@ export default function MentionsBell() {
 
   const goTo = (mention) => {
     close();
-    handleGoToMessage(mention.workspaceId, mention.channelId, mention.messageId);
+    handleGoToMessage(mention.workspaceId, mention.channelId, mention.messageId, mention.parentMessageId);
   };
 
   return (

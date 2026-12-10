@@ -10,6 +10,7 @@ import {
   openDirect,
   PASSWORD,
   post,
+  reply,
   request,
   serverErrors,
   setUp,
@@ -345,4 +346,151 @@ test('direct messages: leaving the workspace ends access', async () => {
   assert.equal(socket.received('channelActivity').length, 0);
   await expectStatus(403, 'GET', `/messages/${direct}/messages`, joe.token);
   assert.deepEqual(await expectStatus(200, 'GET', '/dms', joe.token), []);
+});
+
+// --- M4: rich messaging ---
+
+const page = (user, channelId, before) =>
+  expectStatus(200, 'GET', `/messages/${channelId}/messages${before ? `?before=${before}` : ''}`, user.token);
+
+test('history: pages of 30, newest last, without thread replies', async () => {
+  const { ann, joe, general } = await createTeam();
+  const sent = [];
+  for (let i = 0; i < 65; i += 1) sent.push(await post(ann, general, `m${i}`));
+  await reply(joe, general, sent[64]._id, 'a reply stays in its thread');
+
+  const first = await page(joe, general);
+  assert.equal(first.hasMore, true);
+  assert.deepEqual(first.messages.map((m) => m.content), sent.slice(35).map((m) => m.content));
+  assert.equal(first.messages.at(-1).replyCount, 1);
+  assert.equal(first.messages.at(-1).latestReply.content, 'a reply stays in its thread');
+  assert.equal(first.messages.at(-1).latestReply.sender.username, joe.username);
+
+  const second = await page(joe, general, first.messages[0]._id);
+  assert.deepEqual(second.messages.map((m) => m.content), sent.slice(5, 35).map((m) => m.content));
+  const last = await page(joe, general, second.messages[0]._id);
+  assert.equal(last.hasMore, false);
+  assert.deepEqual(last.messages.map((m) => m.content), ['m0', 'm1', 'm2', 'm3', 'm4']);
+
+  await expectStatus(400, 'GET', `/messages/${general}/messages?before=junk`, joe.token);
+  await expectStatus(400, 'GET', `/messages/${general}/messages?before=${'0'.repeat(24)}`, joe.token);
+});
+
+test('threads: replies stream live, update the summary and stay out of unread counts', async () => {
+  const { ann, joe, xen, general, dev } = await createTeam();
+  const parent = await post(ann, general, 'thread starter');
+  const socket = await open(ann);
+  await socket.ask('joinChannel', general);
+
+  const first = await reply(joe, general, parent._id, `on it @${ann.username}`);
+  assert.equal(first.parentMessageId, parent._id);
+  await waitFor('the live reply', () => socket.received('message').some((m) => m.parentMessageId === parent._id));
+  await waitFor('the parent summary', () => socket.received('messageUpdated').at(-1)?.replyCount === 1);
+  assert.equal(socket.received('channelActivity').length, 0, 'replies do not raise unread counts');
+  assert.deepEqual(await unreadFor(ann), {});
+  assert.equal((await expectStatus(200, 'GET', '/mentions', ann.token)).mentions[0].parentMessageId, parent._id);
+
+  await reply(ann, general, parent._id, 'thanks');
+  const thread = await expectStatus(200, 'GET', `/messages/${parent._id}/thread`, joe.token);
+  assert.equal(thread.parent.content, 'thread starter');
+  assert.equal(thread.parent.replyCount, 2);
+  assert.deepEqual(thread.replies.map((r) => r.content), [`on it @${ann.username}`, 'thanks']);
+
+  // One level deep, same channel, members only
+  await expectStatus(400, 'POST', '/messages', ann.token, { channelId: general, content: 'x', parentMessageId: first._id });
+  await expectStatus(404, 'POST', '/messages', ann.token, { channelId: dev, content: 'x', parentMessageId: parent._id });
+  await expectStatus(400, 'POST', '/messages', ann.token, { channelId: general, content: 'x', parentMessageId: 'junk' });
+  await expectStatus(400, 'GET', `/messages/${first._id}/thread`, ann.token);
+  await expectStatus(403, 'GET', `/messages/${parent._id}/thread`, xen.token);
+  await expectStatus(403, 'POST', '/messages', xen.token, { channelId: general, content: 'x', parentMessageId: parent._id });
+});
+
+test('edit: only the author, marked as edited, synced live, new mentions notified once', async () => {
+  const { ann, joe, xen, general } = await createTeam();
+  const message = await post(ann, general, 'frist');
+  const [watcher, joeSocket] = [await open(joe), await open(joe)];
+  await watcher.ask('joinChannel', general);
+  const edit = (user, content, id = message._id) => request('PATCH', `/messages/${id}`, user.token, { content });
+
+  assert.equal((await edit(joe, 'hijack')).status, 403);
+  assert.equal((await edit(xen, 'hijack')).status, 403);
+  assert.equal((await edit(ann, '   ')).status, 400);
+  assert.equal((await edit(ann, 'x', 'junk')).status, 400);
+
+  const { body } = await edit(ann, ` first, cc @${joe.username} `);
+  assert.equal(body.message.content, `first, cc @${joe.username}`);
+  assert.ok(body.message.editedAt);
+  await waitFor('the live edit', () => watcher.received('messageUpdated').at(-1)?.content === body.message.content);
+  await waitFor('the new mention', () => joeSocket.received('mention').length === 1);
+
+  await edit(ann, `first!! cc @${joe.username}`);
+  await sleep(SETTLE_MS);
+  assert.equal(joeSocket.received('mention').length, 1, 'not mentioned twice');
+  assert.equal((await expectStatus(200, 'GET', '/mentions', joe.token)).unreadCount, 1);
+});
+
+test('delete: author or channel admin; a message with replies leaves a placeholder', async () => {
+  const { ann: admin, joe, general, workspaceId } = await createTeam();
+  const socket = await open(joe);
+  await socket.ask('joinChannel', general);
+  const remove = (user, id) => request('DELETE', `/messages/${id}`, user.token);
+
+  const lonely = await post(admin, general, 'delete me');
+  assert.equal((await remove(joe, lonely._id)).status, 403);
+  await expectStatus(201, 'POST', `/channels/${general}/pins`, admin.token, { messageId: lonely._id });
+  assert.equal((await remove(admin, lonely._id)).body.deleted, 'removed');
+  await waitFor('the live removal', () => socket.received('messageDeleted').at(-1)?.messageId === lonely._id);
+  await waitFor('the pin to go', () => socket.received('channelPinsUpdated').at(-1)?.pinnedMessages.length === 0);
+  assert.equal((await remove(admin, lonely._id)).status, 404);
+
+  const joes = await post(joe, general, 'admin may remove this');
+  assert.equal((await remove(admin, joes._id)).status, 200);
+
+  const parent = await post(joe, general, 'starts a thread');
+  const answer = await reply(admin, general, parent._id, 'the only reply');
+  const { body } = await remove(joe, parent._id);
+  assert.equal(body.deleted, 'placeholder');
+  assert.equal(body.message.content, '[Message deleted]');
+  assert.ok(body.message.deletedAt);
+  assert.equal((await page(joe, general)).messages.find((m) => m._id === parent._id).replyCount, 1);
+  await expectStatus(400, 'POST', `/messages/${parent._id}/reactions`, joe.token, { emoji: '👍' });
+  await expectStatus(400, 'PATCH', `/messages/${parent._id}`, joe.token, { content: 'back' });
+  await expectStatus(400, 'POST', '/messages', joe.token, { channelId: general, content: 'x', parentMessageId: parent._id });
+
+  // The placeholder goes with its last reply
+  await remove(admin, answer._id);
+  await waitFor('both removed', () => {
+    const ids = socket.received('messageDeleted').map((e) => e.messageId);
+    return ids.includes(answer._id) && ids.includes(parent._id);
+  });
+  assert.deepEqual((await page(joe, general)).messages, []);
+
+  // In direct messages, admins have no special rights
+  const direct = await openDirect(admin, joe, workspaceId);
+  const privateMessage = await post(joe, direct, 'mine');
+  assert.equal((await remove(admin, privateMessage._id)).status, 403);
+});
+
+test('reactions: toggle per person, curated set only, synced live', async () => {
+  const { ann, joe, xen, general } = await createTeam();
+  const message = await post(ann, general, 'react to me');
+  const socket = await open(ann);
+  await socket.ask('joinChannel', general);
+  const react = (user, emoji) => request('POST', `/messages/${message._id}/reactions`, user.token, { emoji });
+
+  await react(ann, '👍');
+  await react(joe, '👍');
+  const { body } = await react(joe, '🎉');
+  assert.deepEqual(body.message.reactions, [
+    { emoji: '👍', userIds: [ann.id, joe.id] },
+    { emoji: '🎉', userIds: [joe.id] },
+  ]);
+  await react(joe, '🎉');
+  const { body: after } = await react(ann, '👍');
+  assert.deepEqual(after.message.reactions, [{ emoji: '👍', userIds: [joe.id] }]);
+  await waitFor('live reactions', () => socket.received('messageUpdated').length === 5);
+
+  assert.equal((await react(ann, '💩')).status, 400);
+  assert.equal((await react(ann, { $ne: null })).status, 400);
+  assert.equal((await react(xen, '👍')).status, 403);
 });

@@ -164,13 +164,28 @@ export class Tab {
     await this.waitForMessage(text);
   }
 
+  // Clicks a button (by aria-label) on a message. `where` is 'channel' or 'thread'.
+  async messageButton(text, label, where = 'channel') {
+    await waitFor(`"${label}" on "${text}"`, () =>
+      this.page.evaluate(
+        (content, name, scope) => {
+          const rows = scope === 'thread'
+            ? document.querySelectorAll('[data-testid=thread-panel] [data-message-id]')
+            : document.querySelectorAll('[id^=message-]');
+          const row = [...rows].find((el) => el.querySelector('p')?.innerText.includes(content));
+          const button = row?.querySelector(`[aria-label="${name}"]`);
+          button?.click();
+          return Boolean(button);
+        },
+        text,
+        label,
+        where
+      )
+    );
+  }
+
   async messageAction(text, action) {
-    await this.page.evaluate((content) => {
-      [...document.querySelectorAll('[id^=message-]')]
-        .find((el) => el.innerText.includes(content))
-        .querySelector('button')
-        .click();
-    }, text);
+    await this.messageButton(text, 'More actions');
     await waitFor(`the "${action}" menu item`, () =>
       this.page.evaluate((label) => {
         const item = [...document.querySelectorAll('[role=menuitem]')].find((el) =>
@@ -199,6 +214,29 @@ export class Tab {
 
   waitForText(text, timeout) {
     return waitFor(`"${text}" on the page`, async () => (await this.text()).includes(text), timeout);
+  }
+
+  threadMessages() {
+    return this.page.$$eval('[data-testid=thread-panel] [data-message-id] p', (els) => els.map((el) => el.innerText));
+  }
+
+  // Types into the thread panel's reply box
+  async typeInThread(text) {
+    const box = '[data-testid=thread-panel] textarea:not([aria-hidden]):not([disabled])';
+    await this.waitForElement(box);
+    await this.page.click(box);
+    await this.page.keyboard.type(text);
+  }
+
+  // Reaction pills on a message: [{ emoji, count, mine }]
+  reactions(text) {
+    return this.page.evaluate((content) => {
+      const row = [...document.querySelectorAll('[id^=message-]')].find((el) => el.querySelector('p')?.innerText.includes(content));
+      return [...(row?.querySelectorAll('[data-testid=reactions] [aria-pressed]') || [])].map((el) => {
+        const [emoji, count] = el.getAttribute('aria-label').split(' ');
+        return { emoji, count: Number(count), mine: el.getAttribute('aria-pressed') === 'true' };
+      });
+    }, text);
   }
 
   messages() {

@@ -8,14 +8,16 @@ import { useChannelActivity } from '../hooks/useChannelActivity';
 
 const JOIN_TIMEOUT_MS = 5000;
 
-// Combine freshly loaded history with any newer messages that arrived live while it was loading
+// Combine freshly loaded history with what's already on screen: older pages loaded earlier,
+// and newer messages that arrived live while it was loading. Loaded copies win.
 const mergeMessages = (loaded, current, channelId) => {
   const loadedIds = new Set(loaded.map((msg) => msg._id));
+  const kept = current.filter((msg) => msg.channel === channelId && !loadedIds.has(msg._id));
+  const firstLoadedAt = loaded[0]?.createdAt;
   const lastLoadedAt = loaded[loaded.length - 1]?.createdAt || '';
-  const newer = current.filter(
-    (msg) => msg.channel === channelId && !loadedIds.has(msg._id) && msg.createdAt >= lastLoadedAt
-  );
-  return [...loaded, ...newer];
+  const older = firstLoadedAt ? kept.filter((msg) => msg.createdAt < firstLoadedAt) : [];
+  const newer = kept.filter((msg) => msg.createdAt >= lastLoadedAt);
+  return [...older, ...loaded, ...newer];
 };
 
 const ChatContext = createContext(null);
@@ -37,6 +39,11 @@ export const ChatProvider = ({ children }) => {
   const [error, setError] = useState(null);
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  // The thread open in the side panel. It belongs to a channel, and closes when you leave it.
+  const [thread, setThread] = useState(null); // { channelId, messageId }
+  const threadParentId = thread && thread.channelId === selectedChannelId ? thread.messageId : null;
 
   const [directMessages, setDirectMessages] = useState([]); // in all workspaces
   const [workspaceDialog, setWorkspaceDialog] = useState(null); // 'create' | 'join' | null
@@ -49,6 +56,9 @@ export const ChatProvider = ({ children }) => {
   const listRequest = useRef(0);
   const selectRequest = useRef(0);
   const loadedChannelId = useRef(null); // the channel that `messages` belongs to
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const olderRequest = useRef(null); // the channel whose older page is loading
 
   // Select a channel (the effect below loads it)
   const selectChannel = useCallback((channelId) => setSelectedChannelId(channelId), []);
@@ -174,8 +184,12 @@ export const ChatProvider = ({ children }) => {
   useEffect(() => {
     if (loadedChannelId.current !== selectedChannelId) {
       loadedChannelId.current = null;
+      olderRequest.current = null;
       setMessages([]);
       setCurrentChannelPinnedMessages([]);
+      setHasOlderMessages(false);
+      setIsLoadingOlder(false);
+      setThread((open) => (open && open.channelId !== selectedChannelId ? null : open));
     }
     if (!selectedChannelId || !isAuthenticated) {
       setIsLoadingMessages(false);
@@ -205,7 +219,8 @@ export const ChatProvider = ({ children }) => {
         ]);
         if (cancelled) return;
         loadedChannelId.current = selectedChannelId;
-        setMessages((current) => mergeMessages(history, current, selectedChannelId));
+        setMessages((current) => mergeMessages(history.messages, current, selectedChannelId));
+        if (isFirstLoad) setHasOlderMessages(history.hasMore); // after a reconnect, older pages are still there
         setCurrentChannelPinnedMessages(channel.pinnedMessages || []);
       } catch (err) {
         // After a reconnect, keep showing what we already have
@@ -222,9 +237,41 @@ export const ChatProvider = ({ children }) => {
     };
   }, [selectedChannelId, isAuthenticated, socket, isConnected]);
 
+  // Load the page of messages before the oldest one on screen
+  const loadOlderMessages = useCallback(async () => {
+    const channelId = loadedChannelId.current;
+    const oldest = messagesRef.current[0];
+    if (!channelId || !oldest || olderRequest.current) return;
+    olderRequest.current = channelId;
+    setIsLoadingOlder(true);
+    try {
+      const page = await api.fetchMessagesForChannel(channelId, oldest._id);
+      if (loadedChannelId.current !== channelId) return; // switched channel meanwhile
+      setMessages((current) => {
+        const ids = new Set(current.map((msg) => msg._id));
+        return [...page.messages.filter((msg) => !ids.has(msg._id)), ...current];
+      });
+      setHasOlderMessages(page.hasMore);
+    } catch (err) {
+      console.error('Failed to load older messages:', err.message);
+    } finally {
+      if (olderRequest.current === channelId) {
+        olderRequest.current = null;
+        setIsLoadingOlder(false);
+      }
+    }
+  }, []);
+
+  const openThread = useCallback(
+    (messageId) => setThread({ channelId: selection.current.channelId, messageId }),
+    []
+  );
+  const closeThread = useCallback(() => setThread(null), []);
+
   // --- Socket event handlers ---
   const addMessage = useCallback((newMessage) => {
-    if (newMessage && newMessage.channel === selectedChannelId) {
+    // Thread replies belong to the thread panel, not the channel feed
+    if (newMessage && newMessage.channel === selectedChannelId && !newMessage.parentMessageId) {
       setMessages((prevMessages) => {
         const exists = prevMessages.some(msg => msg._id === newMessage._id);
         if (exists) return prevMessages;
@@ -235,6 +282,17 @@ export const ChatProvider = ({ children }) => {
 
   const removeMessageFromState = useCallback((messageIdToRemove) => {
     setMessages(prevMessages => prevMessages.filter(msg => msg._id !== messageIdToRemove));
+  }, []);
+
+  // An edit, reaction, deletion placeholder or new thread reply count
+  const updateMessageInState = useCallback((updated) => {
+    setMessages((current) => {
+      const index = current.findIndex((msg) => msg._id === updated._id);
+      if (index === -1) return current;
+      const next = [...current];
+      next[index] = updated;
+      return next;
+    });
   }, []);
 
   const updateChannelPins = useCallback((data) => {
@@ -318,8 +376,13 @@ export const ChatProvider = ({ children }) => {
     if (!socket) return undefined;
     const handlers = {
       message: addMessage,
+      messageUpdated: (updated) => {
+        if (updated?.channel === selectedChannelId) updateMessageInState(updated);
+      },
       messageDeleted: ({ channelId, messageId }) => {
-        if (channelId === selectedChannelId) removeMessageFromState(messageId);
+        if (channelId !== selectedChannelId) return;
+        removeMessageFromState(messageId);
+        setThread((open) => (open?.messageId === messageId ? null : open));
       },
       channelPinsUpdated: updateChannelPins,
       onlineUsersUpdate: updateOnlineUsers,
@@ -336,7 +399,7 @@ export const ChatProvider = ({ children }) => {
     return () => {
       Object.entries(handlers).forEach(([event, handler]) => socket.off(event, handler));
     };
-  }, [socket, addMessage, removeMessageFromState, updateChannelPins, updateOnlineUsers, refreshWorkspaces, loadDirectMessages, directMessages, selectedChannelId]);
+  }, [socket, addMessage, removeMessageFromState, updateMessageInState, updateChannelPins, updateOnlineUsers, refreshWorkspaces, loadDirectMessages, directMessages, selectedChannelId]);
 
   const openChannel = useCallback(async (workspaceId, channelId) => {
     if (selection.current.workspaceId !== workspaceId) await selectWorkspace(workspaceId);
@@ -347,7 +410,8 @@ export const ChatProvider = ({ children }) => {
 
   // --- Go to message logic ---
   const handleGoToMessage = useCallback(
-    async (targetWorkspaceId, targetChannelId, targetMessageId) => {
+    // A thread reply (parentMessageId set) is shown by opening its thread
+    async (targetWorkspaceId, targetChannelId, targetMessageId, parentMessageId = null) => {
       console.log(`[ChatContext] handleGoToMessage called: ws=${targetWorkspaceId}, ch=${targetChannelId}, msg=${targetMessageId}`);
       setError(null);
 
@@ -361,7 +425,8 @@ export const ChatProvider = ({ children }) => {
           await selectChannel(targetChannelId);
         }
         console.log(`[ChatContext] Setting highlightedMessageId to ${targetMessageId}`);
-        setHighlightedMessageId(targetMessageId);
+        setHighlightedMessageId(parentMessageId || targetMessageId);
+        if (parentMessageId) setThread({ channelId: targetChannelId, messageId: parentMessageId });
       } catch (err) {
         console.error("[ChatContext] Error in handleGoToMessage:", err);
         setError("Could not navigate to the message.");
@@ -400,6 +465,13 @@ export const ChatProvider = ({ children }) => {
     setHighlightedMessageId,
     handleGoToMessage,
     removeMessageFromState,
+    updateMessageInState,
+    hasOlderMessages,
+    isLoadingOlder,
+    loadOlderMessages,
+    threadParentId,
+    openThread,
+    closeThread,
   };
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

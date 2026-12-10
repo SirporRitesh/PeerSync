@@ -2,8 +2,6 @@
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
 import { getToken } from './session';
-import PushPinIcon from '@mui/icons-material/PushPin';
-import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 
 // Create an Axios instance
 const apiClient = axios.create({
@@ -131,20 +129,37 @@ export const createChannel = async (workspaceId, name) => {
 };
 
 // --- Messages ---
-export const postMessage = async (channelId, content) => {
-  const response = await apiClient.post('/messages', { channelId, content });
-  return response.data;
+// parentMessageId makes it a reply in that message's thread
+export const postMessage = async (channelId, content, parentMessageId) => {
+  const response = await apiClient.post('/messages', { channelId, content, parentMessageId });
+  return response.data; // { message }
 };
 
-export const fetchMessagesForChannel = async (channelId) => {
-  const response = await apiClient.get(`/messages/${channelId}/messages`);
-  return response.data;
+// A page of top-level messages, oldest first. `before` is the oldest message ID already loaded.
+export const fetchMessagesForChannel = async (channelId, before) => {
+  const response = await apiClient.get(`/messages/${channelId}/messages`, { params: before ? { before } : {} });
+  return response.data; // { messages, hasMore }
 };
 
-// Add this robust deleteMessage function
+export const fetchThread = async (messageId) => {
+  const response = await apiClient.get(`/messages/${messageId}/thread`);
+  return response.data; // { parent, replies }
+};
+
+export const editMessage = async (messageId, content) => {
+  const response = await apiClient.patch(`/messages/${messageId}`, { content });
+  return response.data; // { message }
+};
+
 export const deleteMessage = async (messageId) => {
   const response = await apiClient.delete(`/messages/${messageId}`);
   return response.data;
+};
+
+// Adds the reaction, or removes it if you already reacted with that emoji
+export const toggleReaction = async (messageId, emoji) => {
+  const response = await apiClient.post(`/messages/${messageId}/reactions`, { emoji });
+  return response.data; // { message }
 };
 
 // --- Direct Messages ---
