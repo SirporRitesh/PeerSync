@@ -1,39 +1,31 @@
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  Box,
-  Avatar,
-  Typography,
-  IconButton,
-  CircularProgress,
-  Alert,
-  Paper,
-  InputBase
-} from '@mui/material';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Box, CircularProgress, Typography } from '@mui/material';
 
 import { useChat } from '../contexts/ChatContext';
 import { useAuth } from '../contexts/AuthContext';
 import * as api from '../services/api';
 import { useUserPreferences } from '../contexts/UserPreferencesContext';
-import { useNotifier } from '../contexts/NotificationContext'; // Import
+import { useNotifier } from '../contexts/NotificationContext';
 
 import PinnedMessagesBar from './PinnedMessagesBar';
 import PinLimitModal from './PinLimitModal';
-import MessageActionsMenu from './MessageActionsMenu';
 import NoWorkspace from './NoWorkspace';
 import TypingIndicator from './TypingIndicator';
+import Composer from './messages/Composer';
+import MessageItem from './messages/MessageItem';
+import ThreadPanel from './messages/ThreadPanel';
+import { MessageActionsProvider } from './messages/MessageActionsContext';
+import { hairline, floatingShadow, muted } from './messages/tokens';
 import { useTypingSender } from '../hooks/useTyping';
 
 const HIGHLIGHT_MS = 2000;
 const HIGHLIGHT_GIVE_UP_MS = 10000;
+const LOAD_OLDER_WITHIN_PX = 200; // start loading before the top is reached
+const NEAR_BOTTOM_PX = 120;
 
 export default function ChatWindow() {
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState(null);
-
-  const [menuAnchorEl, setMenuAnchorEl] = useState(null);
-  const [selectedMessageForMenu, setSelectedMessageForMenu] = useState(null);
-
   const [pinLimitModalOpen, setPinLimitModalOpen] = useState(false);
   const [pendingPinMessage, setPendingPinMessage] = useState(null);
 
@@ -45,32 +37,125 @@ export default function ChatWindow() {
     selectedWorkspace,
     currentChannelPinnedMessages,
     addMessage,
+    removeMessageFromState,
+    updateMessageInState,
     socket,
     conversation,
     workspaces,
     isLoadingWorkspaces,
     highlightedMessageId,
     setHighlightedMessageId,
+    hasOlderMessages,
+    isLoadingOlder,
+    loadOlderMessages,
+    openThread,
   } = useChat();
   const setTyping = useTypingSender(socket, selectedChannelId);
-
   const { user: authUser } = useAuth();
   const { isMessageStarred, starMessage, unstarMessage } = useUserPreferences();
+  const showNotification = useNotifier();
 
-  const messagesEndRef = useRef(null);
+  // --- Members, for mention pills, suggestions and reaction names ---
+  const workspaceMembers = useMemo(
+    () =>
+      (selectedWorkspace?.members || [])
+        .map((m) => m.userId)
+        .filter((u) => u?._id && u.username)
+        .map((u) => ({ _id: u._id, username: u.username, fullName: [u.firstName, u.lastName].filter(Boolean).join(' ') })),
+    [selectedWorkspace]
+  );
+  const usernames = useMemo(() => workspaceMembers.map((m) => m.username), [workspaceMembers]);
+  // Suggest only people who can see the conversation: in a direct message, the other person
+  const suggestable = useMemo(
+    () =>
+      workspaceMembers.filter((m) =>
+        conversation?.user ? m._id === conversation.user._id : m._id !== authUser?.id
+      ),
+    [workspaceMembers, conversation, authUser]
+  );
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  // --- Permissions ---
+  const isWorkspaceAdmin = useMemo(() => {
+    const me = selectedWorkspace?.members?.find((m) => m?.userId?._id === authUser?.id);
+    return me?.role === 'Admin';
+  }, [selectedWorkspace, authUser]);
+  const isDirect = Boolean(conversation?.user);
+
+  // --- Pins ---
+  const isMessagePinned = useCallback(
+    (msgId) => currentChannelPinnedMessages.some((pin) => pin.messageId?._id === msgId),
+    [currentChannelPinnedMessages]
+  );
+
+  const handleTogglePin = useCallback(async (message) => {
+    if (!selectedChannelId) return;
+    try {
+      const pinEntry = currentChannelPinnedMessages.find((pm) => pm.messageId?._id === message._id);
+      if (pinEntry) await api.unpinMessage(selectedChannelId, pinEntry._id);
+      else await api.pinMessage(selectedChannelId, message._id);
+    } catch (err) {
+      if (err.response?.data?.requiresConfirmation) {
+        setPendingPinMessage(message);
+        setPinLimitModalOpen(true);
+        return;
+      }
+      showNotification(err.response?.data?.message || 'Could not update the pin.', 'error');
+    }
+  }, [selectedChannelId, currentChannelPinnedMessages, showNotification]);
+
+  const handleConfirmReplaceOldestPin = async () => {
+    if (pendingPinMessage && selectedChannelId) {
+      try {
+        await api.pinMessage(selectedChannelId, pendingPinMessage._id, true);
+      } catch (err) {
+        showNotification(err.response?.data?.message || 'Could not replace the pin.', 'error');
+      }
+    }
+    setPinLimitModalOpen(false);
+    setPendingPinMessage(null);
   };
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+  // --- Stars ---
+  const handleToggleStar = useCallback((message) => {
+    if (!selectedWorkspace) return;
+    if (isMessageStarred(message._id)) unstarMessage(message._id);
+    else starMessage({ messageId: message._id, workspaceId: selectedWorkspace._id, channelId: selectedChannelId });
+  }, [selectedWorkspace, selectedChannelId, isMessageStarred, starMessage, unstarMessage]);
 
+  const handleCopy = useCallback((text) => {
+    navigator.clipboard.writeText(text)
+      .then(() => showNotification('Message copied to clipboard!', 'success'))
+      .catch(() => showNotification('Could not copy the message.', 'error'));
+  }, [showNotification]);
+
+  const nameOf = useCallback(
+    (userId) => workspaceMembers.find((m) => m._id === userId)?.username || 'Someone',
+    [workspaceMembers]
+  );
+
+  const messageActions = useMemo(() => ({
+    currentUserId: authUser?.id,
+    currentUsername: authUser?.username?.toLowerCase(),
+    usernames,
+    nameOf,
+    canPin: isDirect || isWorkspaceAdmin, // in a direct message, either person can pin
+    canDelete: (message) => message.sender?._id === authUser?.id || (!isDirect && isWorkspaceAdmin),
+    isPinned: isMessagePinned,
+    isStarred: isMessageStarred,
+    togglePin: handleTogglePin,
+    toggleStar: handleToggleStar,
+    copy: handleCopy,
+    openThread,
+    notify: showNotification,
+  }), [authUser, usernames, nameOf, isDirect, isWorkspaceAdmin, isMessagePinned, isMessageStarred,
+    handleTogglePin, handleToggleStar, handleCopy, openThread, showNotification]);
+
+  // --- Sending ---
   // The input stays enabled (and focused) while sending, so send one at a time to keep the order
   const sendQueue = useRef(Promise.resolve());
   const latestAddMessage = useRef(addMessage); // it changes with the open channel
   latestAddMessage.current = addMessage;
+  const sentByMe = useRef(false);
 
   const handleSendMessage = () => {
     const content = draft.trim();
@@ -84,340 +169,215 @@ export default function ChatWindow() {
     sendQueue.current = sendQueue.current.then(async () => {
       try {
         const { message } = await api.postMessage(channelId, content);
+        sentByMe.current = true;
         latestAddMessage.current(message); // shows it even if the socket is down; duplicates are ignored
       } catch (err) {
-        console.error("Error sending message:", err);
-        setSendError(err.response?.data?.message || "Failed to send message.");
+        console.error('Error sending message:', err);
+        setSendError(err.response?.data?.message || 'Failed to send message.');
         setDraft((current) => (current ? `${content}\n${current}` : content)); // don't lose the text
       }
     });
   };
 
-  const formatTimestamp = (timestamp) => {
-    if (!timestamp) return '';
-    try {
-      return new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    } catch (e) {
-      console.error("Error formatting timestamp:", timestamp, e);
-      return 'Invalid Date';
+  // --- Scrolling: stay at the bottom for new messages, hold still while older ones load above ---
+  const listRef = useRef(null);
+  const nearBottom = useRef(true);
+  const lastLayout = useRef({ firstId: null, lastId: null, scrollHeight: 0 });
+
+  const maybeLoadOlder = useCallback(() => {
+    const el = listRef.current;
+    if (el && hasOlderMessages && !isLoadingOlder && el.scrollTop < LOAD_OLDER_WITHIN_PX) loadOlderMessages();
+  }, [hasOlderMessages, isLoadingOlder, loadOlderMessages]);
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    maybeLoadOlder();
+  };
+
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const firstId = messages[0]?._id ?? null;
+    const lastId = messages[messages.length - 1]?._id ?? null;
+    const previous = lastLayout.current;
+
+    if (!previous.lastId) {
+      el.scrollTop = el.scrollHeight; // a channel just loaded
+      nearBottom.current = true;
+    } else if (firstId !== previous.firstId && lastId === previous.lastId) {
+      el.scrollTop += el.scrollHeight - previous.scrollHeight; // older page added above
+    } else if (nearBottom.current || (lastId !== previous.lastId && sentByMe.current)) {
+      el.scrollTop = el.scrollHeight;
     }
-  };
+    sentByMe.current = false;
+    lastLayout.current = { firstId, lastId, scrollHeight: el.scrollHeight };
+  }, [messages]);
 
-  const getAvatar = (userName) => {
-    return <Avatar sx={{ width: 36, height: 36, mr: 1.5 }}>{userName?.[0]?.toUpperCase() || '?'}</Avatar>;
-  };
+  // A short channel may not fill the screen, so there's nothing to scroll: keep loading
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && messages.length && el.scrollHeight <= el.clientHeight) maybeLoadOlder();
+  }, [messages, maybeLoadOlder]);
 
-  // --- Kebab Menu Handlers ---
-  const handleMenuOpen = (event, message) => {
-    setMenuAnchorEl(event.currentTarget);
-    setSelectedMessageForMenu(message);
-  };
-
-  const handleMenuClose = () => {
-    setMenuAnchorEl(null);
-    setSelectedMessageForMenu(null);
-  };
-
-  // --- Permission Checks ---
-  const isWorkspaceAdmin = () => {
-    if (!authUser || !selectedWorkspace || !selectedWorkspace.members) return false;
-    const currentUserMember = selectedWorkspace.members.find(m => m?.userId?._id === authUser.id);
-    return currentUserMember?.role === 'Admin';
-  };
-
-  // In a direct message, either person can pin
-  const canPinMessages = () => Boolean(conversation?.user) || isWorkspaceAdmin();
-
-  const canDeleteMessage = (messageSenderId) => {
-    if (!authUser) return false;
-    return messageSenderId === authUser.id || (!conversation?.user && isWorkspaceAdmin());
-  };
-
-  // --- Pin/Unpin Logic ---
-  const isMessagePinned = (msgId) =>
-    currentChannelPinnedMessages.some((pin) => pin.messageId?._id === msgId);
-
-  const handleTogglePin = async (messageToToggle) => {
-    handleMenuClose();
-    if (!selectedChannelId || !messageToToggle) return;
-
-    if (isMessagePinned(messageToToggle._id)) {
-      try {
-        const pinEntry = currentChannelPinnedMessages.find(pm => pm.messageId?._id === messageToToggle._id);
-        if (pinEntry && pinEntry._id) {
-          await api.unpinMessage(selectedChannelId, pinEntry._id);
-        } else {
-          console.error("Could not find pin entry _id to unpin message:", messageToToggle._id, currentChannelPinnedMessages);
-          alert("Error: Could not identify the message to unpin.");
-        }
-      } catch (err) {
-        console.error("Error unpinning message:", err);
-        alert(err.response?.data?.message || "Failed to unpin message.");
-      }
-    } else {
-      try {
-        await api.pinMessage(selectedChannelId, messageToToggle._id);
-      } catch (err) {
-        if (err.response?.data?.requiresConfirmation) {
-          setPendingPinMessage(messageToToggle);
-          setPinLimitModalOpen(true);
-          return;
-        }
-        console.error("Error pinning message:", err);
-        alert(err.response?.data?.message || "Failed to pin message.");
-      }
-    }
-  };
-
-  const handleConfirmReplaceOldestPin = async () => {
-    if (pendingPinMessage && selectedChannelId) {
-      try {
-        await api.pinMessage(selectedChannelId, pendingPinMessage._id, true);
-      } catch (err) {
-        console.error("Error replacing oldest pin:", err);
-        alert(err.response?.data?.message || "Failed to replace pin.");
-      }
-    }
-    setPinLimitModalOpen(false);
-    setPendingPinMessage(null);
-  };
-
-  // --- Star/Unstar Logic ---
-  const handleToggleStar = (messageToToggle) => {
-    handleMenuClose();
-    if (!messageToToggle || !selectedWorkspace) return;
-    if (isMessageStarred(messageToToggle._id)) {
-      unstarMessage(messageToToggle._id);
-    } else {
-      starMessage({
-        messageId: messageToToggle._id,
-        workspaceId: selectedWorkspace._id,
-        channelId: selectedChannelId,
-      });
-    }
-  };
-
-  // --- Delete Message Logic ---
-  const handleDeleteMessage = async (messageToDelete) => {
-    handleMenuClose();
-    if (!messageToDelete || !selectedChannelId) return;
-
-    if (window.confirm("Are you sure you want to delete this message? This action cannot be undone.")) {
-      try {
-        await api.deleteMessage(messageToDelete._id);
-        // Optionally: removeMessageFromState(selectedChannelId, messageToDelete._id);
-      } catch (err) {
-        console.error("Error deleting message:", err);
-        alert(err.response?.data?.message || "Failed to delete message.");
-      }
-    }
-  };
-
-  // Copy message to clipboard
-  const handleCopyMessage = (messageContent) => {
-    handleMenuClose();
-    navigator.clipboard.writeText(messageContent)
-      .then(() => {
-        showNotification("Message copied to clipboard!", "success");
-      })
-      .catch(err => {
-        console.error("Failed to copy message: ", err);
-        showNotification("Failed to copy message.", "error");
-      });
-  };
-
-  // Forward message (placeholder)
-  const handleForwardMessage = (message) => {
-    handleMenuClose();
-    console.log("Forward message:", message);
-    alert("Forward message functionality not yet implemented.");
-  };
-
-  // Scroll to a message and highlight it briefly (from pinned messages and "go to message")
+  // Scroll to a message and highlight it briefly (from pins and mentions), loading older pages to find it
   useEffect(() => {
     if (!highlightedMessageId || messages.length === 0) return undefined;
     const element = document.getElementById(`message-${highlightedMessageId}`);
-    element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      nearBottom.current = false;
+    } else if (hasOlderMessages && !isLoadingOlder) {
+      loadOlderMessages();
+    }
     // If it isn't there yet, its channel may still be loading
     const timer = setTimeout(
       () => setHighlightedMessageId(null),
       element ? HIGHLIGHT_MS : HIGHLIGHT_GIVE_UP_MS
     );
     return () => clearTimeout(timer);
-  }, [messages, highlightedMessageId, setHighlightedMessageId]);
-
-  const showNotification = useNotifier();
+  }, [messages, highlightedMessageId, setHighlightedMessageId, hasOlderMessages, isLoadingOlder, loadOlderMessages]);
 
   const hasNoWorkspace = !isLoadingWorkspaces && !chatError && workspaces.length === 0;
+  const rootRef = useRef(null);
+  const conversationLabel = conversation ? (isDirect ? `with ${conversation.name}` : `#${conversation.name}`) : '';
 
   return (
-    <Box
-      sx={{
-        position: 'absolute',
-        left: 280,
-        top: 50,
-        width: 'calc(100% - 280px)',
-        height: 'calc(100vh - 50px)',
-        bgcolor: 'background.paper',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-      }}
-    >
-      {selectedChannelId && <PinnedMessagesBar />}
+    <MessageActionsProvider value={messageActions}>
+      <Box
+        ref={rootRef}
+        sx={{
+          position: 'absolute',
+          left: 280,
+          top: 50,
+          width: 'calc(100% - 280px)',
+          height: 'calc(100vh - 50px)',
+          bgcolor: 'background.paper',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        {selectedChannelId && <PinnedMessagesBar />}
 
-      <Box sx={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', p: 2, position: 'relative' }}>
-        {isLoadingMessages && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <CircularProgress />
-          </Box>
-        )}
-
-        {chatError && !isLoadingMessages && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 2 }}>
-            <Alert severity="error">{chatError}</Alert>
-          </Box>
-        )}
-
-        {hasNoWorkspace && <NoWorkspace />}
-
-        {!hasNoWorkspace && !isLoadingMessages && !chatError && messages.length === 0 && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <Typography color="text.secondary">
-              {conversation?.user
-                ? `This is the start of your conversation with ${conversation.name}. Say hi!`
-                : 'No messages yet. Start the conversation!'}
-            </Typography>
-          </Box>
-        )}
-
-        {!isLoadingMessages && !chatError && messages.length > 0 && messages.map((msg) => (
-          <Box
-            key={msg._id}
-            id={`message-${msg._id}`}
-            sx={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              mb: 1.5,
-              py: 0.5,
-              position: 'relative',
-              borderRadius: 1,
-              transition: 'background-color 0.4s',
-              bgcolor: msg._id === highlightedMessageId ? 'rgba(255, 214, 0, 0.35)' : 'transparent',
-              '&:hover .message-actions-button': {
-                opacity: 1,
-              },
-            }}
-          >
-            {getAvatar(msg.sender?.username)}
-            <Box sx={{ flexGrow: 1 }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.2 }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 'bold', mr: 0.5 }}>
-                  {msg.sender?.username || 'Unknown User'}
-                </Typography>
-                <Typography variant="caption" component="span" color="text.secondary">
-                  {formatTimestamp(msg.createdAt || msg.timestamp)}
-                </Typography>
-              </Box>
-              <Typography variant="body2" sx={{ lineHeight: 1.45, pr: '40px' }}>
-                {msg.content}
-              </Typography>
-            </Box>
-
-            {/* Kebab Menu Button */}
-            <IconButton
-              className="message-actions-button"
-              size="small"
-              onClick={(event) => handleMenuOpen(event, msg)}
+        <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
+          {isLoadingOlder && (
+            <Box
+              role="status"
+              data-testid="loading-older"
               sx={{
                 position: 'absolute',
-                top: 4,
-                right: 4,
-                opacity: 0,
-                transition: 'opacity 0.2s ease-in-out',
+                top: 10,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 3,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                px: 1.5,
+                py: 0.5,
+                bgcolor: '#fff',
+                border: `1px solid ${hairline}`,
+                borderRadius: '999px',
+                boxShadow: floatingShadow,
+                fontSize: '0.78rem',
+                color: muted,
               }}
             >
-              <MoreVertIcon fontSize="small" />
-            </IconButton>
+              <CircularProgress size={12} thickness={5} /> Loading earlier messages
+            </Box>
+          )}
+
+          <Box
+            ref={listRef}
+            onScroll={handleScroll}
+            data-testid="message-list"
+            sx={{ height: '100%', overflowY: 'auto', px: 2.5, pt: 3, pb: 1, overflowAnchor: 'none' }}
+          >
+            {isLoadingMessages && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                <CircularProgress />
+              </Box>
+            )}
+
+            {chatError && !isLoadingMessages && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 2 }}>
+                <Alert severity="error">{chatError}</Alert>
+              </Box>
+            )}
+
+            {hasNoWorkspace && <NoWorkspace />}
+
+            {!hasNoWorkspace && !isLoadingMessages && !chatError && messages.length === 0 && (
+              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                <Typography color="text.secondary">
+                  {isDirect
+                    ? `This is the start of your conversation with ${conversation.name}. Say hi!`
+                    : 'No messages yet. Start the conversation!'}
+                </Typography>
+              </Box>
+            )}
+
+            {!isLoadingMessages && !chatError && messages.length > 0 && (
+              <>
+                {!hasOlderMessages && (
+                  <Box data-testid="history-start" sx={{ pb: 2, mb: 1, borderBottom: `1px solid ${hairline}` }}>
+                    <Typography component="div" sx={{ fontWeight: 800, fontSize: '1.05rem' }}>
+                      {isDirect ? conversation.name : `#${conversation?.name ?? ''}`}
+                    </Typography>
+                    <Typography component="div" sx={{ fontSize: '0.85rem', color: muted }}>
+                      {isDirect
+                        ? `This is the beginning of your conversation with ${conversation.name}.`
+                        : `This is the very beginning of #${conversation?.name ?? 'this channel'}.`}
+                    </Typography>
+                  </Box>
+                )}
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                  {messages.map((msg) => (
+                    <MessageItem
+                      key={msg._id}
+                      message={msg}
+                      highlighted={msg._id === highlightedMessageId}
+                      onChanged={updateMessageInState}
+                      onRemoved={removeMessageFromState}
+                    />
+                  ))}
+                </Box>
+              </>
+            )}
           </Box>
-        ))}
-        <div ref={messagesEndRef} />
-      </Box>
+        </Box>
 
-      {/* MessageActionsMenu */}
-      {selectedMessageForMenu && (
-        <MessageActionsMenu
-          anchorEl={menuAnchorEl}
-          open={Boolean(menuAnchorEl && selectedMessageForMenu)}
-          onClose={handleMenuClose}
-          message={selectedMessageForMenu}
-          isStarred={isMessageStarred(selectedMessageForMenu._id)}
-          isPinned={isMessagePinned(selectedMessageForMenu._id)}
-          canPin={canPinMessages()}
-          canDelete={canDeleteMessage(selectedMessageForMenu.sender?._id)}
-          onToggleStar={() => handleToggleStar(selectedMessageForMenu)}
-          onTogglePin={() => handleTogglePin(selectedMessageForMenu)}
-          onDelete={() => handleDeleteMessage(selectedMessageForMenu)}
-          onCopy={() => handleCopyMessage(selectedMessageForMenu.content)}
-          onForward={() => handleForwardMessage(selectedMessageForMenu)}
-        />
-      )}
-
-      <TypingIndicator />
-      <Box sx={{ p: 2, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
-        {sendError && (
-          <Alert severity="error" sx={{ mb: 1 }} onClose={() => setSendError(null)}>
-            {sendError}
-          </Alert>
-        )}
-        <Paper
-          elevation={0}
-          sx={{
-            border: '1px solid',
-            borderColor: sendError ? 'error.main' : '#bababa',
-            borderRadius: '8px',
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            '&:focus-within': {
-              borderColor: sendError ? 'error.main' : 'primary.main',
-              boxShadow: sendError ? '0 0 0 1px #d32f2f' : '0 0 0 1px #511281'
-            }
-          }}
-        >
-          <InputBase
-            multiline
-            fullWidth
-            minRows={1}
-            maxRows={10}
-            placeholder={
-              conversation
-                ? `Message ${conversation.user ? '' : '#'}${conversation.name}`
-                : 'Select a channel to send messages'
-            }
+        <TypingIndicator />
+        <Box sx={{ p: 2, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
+          {sendError && (
+            <Alert severity="error" sx={{ mb: 1 }} onClose={() => setSendError(null)}>
+              {sendError}
+            </Alert>
+          )}
+          <Composer
             value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
+            onChange={(text) => {
+              setDraft(text);
               setSendError(null);
-              setTyping(Boolean(e.target.value.trim()));
+              setTyping(Boolean(text.trim()));
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSendMessage();
-              }
-            }}
+            onSubmit={handleSendMessage}
+            members={suggestable}
+            placeholder={conversation ? `Message ${isDirect ? '' : '#'}${conversation.name}` : 'Select a channel to send messages'}
             disabled={!selectedChannelId}
-            sx={{ p: 1.5, fontSize: '0.95rem', lineHeight: 1.45, flexGrow: 1 }}
+            hasError={Boolean(sendError)}
           />
-        </Paper>
-      </Box>
+        </Box>
 
-      <PinLimitModal
-        open={pinLimitModalOpen}
-        onClose={() => { setPinLimitModalOpen(false); setPendingPinMessage(null); }}
-        onConfirm={handleConfirmReplaceOldestPin}
-      />
-    </Box>
+        <ThreadPanel container={rootRef.current} members={suggestable} conversationLabel={conversationLabel} />
+
+        <PinLimitModal
+          open={pinLimitModalOpen}
+          onClose={() => { setPinLimitModalOpen(false); setPendingPinMessage(null); }}
+          onConfirm={handleConfirmReplaceOldestPin}
+        />
+      </Box>
+    </MessageActionsProvider>
   );
 }

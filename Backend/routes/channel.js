@@ -5,31 +5,15 @@ import Channel from '../models/Channel.js';
 import Message from '../models/Message.js';
 import { verifyToken } from '../middlewares/authMiddleware.js';
 import { emitWorkspaceUpdated } from '../socket/notify.js';
-import { channelRoom } from '../socket/rooms.js';
 import { assertObjectId, requireChannelAccess } from '../utils/access.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import HttpError from '../utils/httpError.js';
 import { getUnreadCounts } from '../utils/unread.js';
+import { broadcastPins, PIN_POPULATE } from '../utils/pins.js';
 
 const router = express.Router();
 
 const MAX_PINS = 3;
-
-const PIN_POPULATE = [
-  {
-    path: 'pinnedMessages.messageId',
-    model: 'Message',
-    populate: { path: 'sender', select: 'username _id' },
-  },
-  { path: 'pinnedMessages.pinnedBy', select: 'username _id' },
-];
-
-// Reload the channel's pins and send them to everyone viewing it
-const broadcastPins = async (io, channelId) => {
-  const { pinnedMessages } = await Channel.findById(channelId).populate(PIN_POPULATE);
-  io.to(channelRoom(channelId)).emit('channelPinsUpdated', { channelId, pinnedMessages });
-  return pinnedMessages;
-};
 
 // GET /api/channels/unread - Unread counts by channel ID (must stay above /:id)
 router.get('/unread', verifyToken, asyncHandler(async (req, res) => {

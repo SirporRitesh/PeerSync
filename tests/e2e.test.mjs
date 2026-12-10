@@ -5,6 +5,7 @@ import {
   collection,
   createChannel,
   createTeam,
+  join,
   objectId,
   openDirect,
   PASSWORD,
@@ -147,7 +148,7 @@ test('two accounts can share a browser, each in its own tab', async () => {
   await annTab.reload();
   await annTab.click('dev');
   await annTab.send('from ann');
-  assert.equal(await annTab.page.$eval('[id^=message-] h6', (el) => el.innerText), ann.username);
+  assert.equal(await annTab.page.$eval('[id^=message-] [data-testid=message-author]', (el) => el.innerText), ann.username);
   await joeTab.waitForBadge('dev', 1);
 });
 
@@ -380,4 +381,131 @@ test('signing up lands in the new or joined workspace', async () => {
     assert.equal(await tab.workspace(), expected);
     assert.equal(await tab.title(), '# general');
   }
+});
+
+// --- M4: rich messaging ---
+
+const selectAllAndType = async (tab, text) => {
+  await tab.page.keyboard.down('Control');
+  await tab.page.keyboard.press('a');
+  await tab.page.keyboard.up('Control');
+  await tab.page.keyboard.type(text);
+};
+
+test('edits, threads and deletions stay in step for everyone', async () => {
+  const { ann, joe } = await createTeam();
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  await annTab.send('teh plan');
+  await joeTab.waitForMessage('teh plan');
+
+  // Inline edit
+  await annTab.messageButton('teh plan', 'Edit message');
+  await annTab.waitForElement('textarea[aria-label="Edit message"]');
+  await selectAllAndType(annTab, 'the plan');
+  await annTab.page.keyboard.press('Enter');
+  await joeTab.waitForMessage('the plan (edited)');
+
+  // A reply, with a mention picked from the suggestions
+  await joeTab.messageButton('the plan', 'Reply in thread');
+  await joeTab.waitForElement('[data-testid=thread-panel]');
+  await joeTab.typeInThread(`@${ann.username.slice(0, 3)}`);
+  await joeTab.waitForElement('[data-testid=mention-suggestions]');
+  await joeTab.page.keyboard.press('Enter');
+  await joeTab.page.keyboard.type('on it');
+  await joeTab.page.keyboard.press('Enter');
+  const replyText = `@${ann.username} on it`;
+  await waitFor('the reply in the thread', async () => (await joeTab.threadMessages()).includes(replyText));
+  assert.ok(!(await joeTab.messages()).includes(replyText), 'replies stay out of the channel');
+  await annTab.waitForText('1 reply');
+  assert.ok(!(await annTab.messages()).includes(replyText));
+
+  // The mention leads into the thread
+  await waitFor('the bell', async () => (await annTab.bellCount()) === 1);
+  await annTab.page.click('button[aria-label^=Mentions]');
+  await annTab.page.click('[data-testid=mentions-list] li');
+  await waitFor('the thread to open', async () => (await annTab.threadMessages()).includes(replyText));
+
+  // Deleting a message with replies leaves a placeholder; the thread survives
+  await annTab.messageAction('the plan', 'Delete');
+  await joeTab.waitForMessage('[Message deleted]');
+  assert.ok((await joeTab.threadMessages()).includes(replyText));
+  await joeTab.waitForText('closed to new replies');
+
+  // An admin removes the last reply: the placeholder goes too, and the thread closes
+  await annTab.messageButton(replyText, 'More actions', 'thread');
+  await annTab.click('Delete message');
+  await waitFor('the placeholder to go', async () => (await joeTab.messages()).length === 0);
+  await waitFor('the thread to close', async () => !(await joeTab.page.$('[data-testid=thread-panel]')));
+
+  // A message without replies simply disappears
+  await joeTab.send('brb');
+  await annTab.waitForMessage('brb');
+  await joeTab.messageAction('brb', 'Delete');
+  await waitFor('it to disappear', async () => (await annTab.messages()).length === 0);
+});
+
+test('reactions toggle live, and @mentions are suggested and highlighted', async () => {
+  const { ann, joe } = await createTeam();
+  const kim = await signup('kim');
+  await join(kim, ann);
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+
+  // "@" lists everyone else; arrows choose, Enter inserts
+  await joeTab.type('@');
+  await joeTab.waitForElement('[data-testid=mention-suggestions]');
+  const options = await joeTab.page.$$eval('[role=option]', (els) => els.map((el) => el.innerText.split('\n')[1]));
+  assert.deepEqual(options, [ann.username, kim.username]);
+  await joeTab.page.keyboard.press('ArrowDown');
+  await joeTab.page.keyboard.press('Enter');
+  assert.equal(await joeTab.inputValue(), `@${kim.username} `);
+  await joeTab.page.keyboard.type(`and @${ann.username} look`);
+  await joeTab.page.keyboard.press('Escape');
+  await joeTab.page.keyboard.press('Enter');
+  const text = `@${kim.username} and @${ann.username} look`;
+  await annTab.waitForMessage(text);
+  const pills = await annTab.page.$$eval('[data-mention]', (els) =>
+    els.map((el) => [el.dataset.mention, getComputedStyle(el).backgroundColor]));
+  assert.deepEqual(pills, [[kim.username, 'rgba(81, 18, 129, 0.08)'], [ann.username, 'rgb(255, 241, 199)']]);
+
+  // React from the picker, then toggle by clicking the pill
+  await annTab.messageButton(text, 'Add reaction');
+  await annTab.waitForElement('[data-testid=emoji-picker]');
+  await annTab.page.click('[aria-label="React with 🎉"]');
+  await waitFor('joe to see it', async () =>
+    JSON.stringify(await joeTab.reactions(text)) === JSON.stringify([{ emoji: '🎉', count: 1, mine: false }]));
+  await joeTab.page.evaluate(() => document.querySelector('[data-testid=reactions] [aria-pressed]').click());
+  await waitFor('two reactions', async () => (await annTab.reactions(text))[0]?.count === 2);
+  assert.deepEqual(await joeTab.reactions(text), [{ emoji: '🎉', count: 2, mine: true }]);
+  await annTab.page.evaluate(() => document.querySelector('[data-testid=reactions] [aria-pressed]').click());
+  await waitFor('ann to take hers back', async () =>
+    JSON.stringify(await joeTab.reactions(text)) === JSON.stringify([{ emoji: '🎉', count: 1, mine: true }]));
+});
+
+test('history loads upward in pages and keeps your place', async () => {
+  const { ann, general } = await createTeam();
+  for (let i = 0; i < 70; i += 1) await post(ann, general, `old ${i}`);
+  const tab = await signIn(ann);
+  await tab.waitForMessage('old 69');
+  assert.equal((await tab.messages()).length, 30);
+  assert.equal(await tab.page.$('[data-testid=history-start]'), null);
+
+  // Where "old 40" (the oldest loaded) sits, right after scrolling to the top
+  const scrollUp = () => tab.page.evaluate(() => {
+    const list = document.querySelector('[data-testid=message-list]');
+    list.scrollTop = 0;
+    const row = [...list.querySelectorAll('[id^=message-]')].find((el) => el.querySelector('p').innerText === 'old 40');
+    return row.getBoundingClientRect().top;
+  });
+  const topOf = (text) => tab.page.evaluate((t) =>
+    [...document.querySelectorAll('[id^=message-]')].find((el) => el.querySelector('p').innerText === t)
+      .getBoundingClientRect().top, text);
+
+  const before = await scrollUp();
+  await waitFor('the second page', async () => (await tab.messages()).length === 60);
+  assert.ok(Math.abs((await topOf('old 40')) - before) < 2, 'the view does not jump');
+
+  await scrollUp();
+  await waitFor('the last page', async () => (await tab.messages()).length === 70);
+  assert.equal((await tab.messages())[0], 'old 0');
+  await tab.waitForElement('[data-testid=history-start]');
 });

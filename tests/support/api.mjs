@@ -146,6 +146,9 @@ export const createChannel = async (user, workspaceId, name) =>
 export const post = async (user, channelId, content) =>
   expectOk(await request('POST', '/messages', user.token, { channelId, content })).message;
 
+export const reply = async (user, channelId, parentMessageId, content) =>
+  expectOk(await request('POST', '/messages', user.token, { channelId, content, parentMessageId })).message;
+
 export const unreadFor = async (user) => expectOk(await request('GET', '/channels/unread', user.token));
 
 export const openDirect = async (user, other, workspaceId) =>
