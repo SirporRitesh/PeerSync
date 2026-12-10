@@ -4,11 +4,11 @@ import {
     Dialog, DialogTitle, DialogContent, DialogActions, Button,
     Typography, Select, MenuItem, FormControl, InputLabel, Link as MuiLink
 } from '@mui/material';
-import { useNavigate } from 'react-router-dom'; // If navigating to create/join pages
+import { useChat } from '../contexts/ChatContext';
 
 export default function LeaveWorkspaceModal({ isOpen, onClose, otherWorkspaces, selectWorkspace }) {
     const [selectedNextWorkspace, setSelectedNextWorkspace] = useState(otherWorkspaces.length > 0 ? otherWorkspaces[0]._id : '');
-    const navigate = useNavigate(); // If needed
+    const { setWorkspaceDialog } = useChat();
 
     const handleSwitchWorkspace = () => {
         if (selectedNextWorkspace) {
@@ -17,16 +17,9 @@ export default function LeaveWorkspaceModal({ isOpen, onClose, otherWorkspaces, 
         onClose();
     };
 
-    const handleCreate = () => {
-         console.log("Navigate to Create Workspace flow");
-         // navigate('/create-workspace'); // Or open a create modal
-         onClose();
-    };
-
-    const handleJoin = () => {
-         console.log("Open Join Workspace flow");
-         // Open join modal or navigate
-         onClose();
+    const openWorkspaceDialog = (mode) => {
+        onClose();
+        setWorkspaceDialog(mode);
     };
 
     return (
@@ -68,7 +61,7 @@ export default function LeaveWorkspaceModal({ isOpen, onClose, otherWorkspaces, 
             <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
                 {otherWorkspaces.length > 0 ? (
                     <>
-                        <MuiLink component="button" variant="body2" onClick={handleJoin}>
+                        <MuiLink component="button" variant="body2" onClick={() => openWorkspaceDialog('join')}>
                             Or join/create a new workspace
                         </MuiLink>
                         <Button variant="contained" onClick={handleSwitchWorkspace} disabled={!selectedNextWorkspace}>
@@ -77,8 +70,8 @@ export default function LeaveWorkspaceModal({ isOpen, onClose, otherWorkspaces, 
                     </>
                 ) : (
                     <>
-                        <Button variant="outlined" onClick={handleJoin}>Join with invite code</Button>
-                        <Button variant="contained" onClick={handleCreate}>Create Workspace</Button>
+                        <Button variant="outlined" onClick={() => openWorkspaceDialog('join')}>Join with invite code</Button>
+                        <Button variant="contained" onClick={() => openWorkspaceDialog('create')}>Create Workspace</Button>
                     </>
                 )}
             </DialogActions>

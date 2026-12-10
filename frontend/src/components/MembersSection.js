@@ -45,10 +45,13 @@ function MembersSection({ selectedWorkspace, membersOpen, toggleMembersOpen, onl
                 <ListItemButton key={member.userId._id} sx={{ pl: 3 }}>
                   <ListItemIcon>
                     <Box
+                      role="img"
+                      aria-label={isOnline ? 'Online' : 'Offline'}
+                      title={isOnline ? 'Online' : 'Offline'}
                       sx={{
                         width: 8,
                         height: 8,
-                        bgcolor: isOnline ? 'success.main' : 'grey.500',
+                        bgcolor: isOnline ? '#2ee59d' : 'grey.600',
                         borderRadius: '50%',
                         mr: 1,
                       }}

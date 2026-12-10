@@ -1,47 +1,77 @@
-import React, { createContext, useState, useEffect, useContext } from 'react';
-import { jwtDecode as jwtDecode } from 'jwt-decode'; // Correct import for jwt-decode
+import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import { jwtDecode } from 'jwt-decode'; // Correct import for jwt-decode
 import * as api from '../services/api'; // Import API functions
+import {
+  announceLogout,
+  clearSession,
+  onLogoutElsewhere,
+  restoreSession,
+  saveSession,
+} from '../services/session';
 import Swal from 'sweetalert2';
 import { enqueueSnackbar } from 'notistack'; // Import MUI Snackbar
 
 const AuthContext = createContext(null);
 
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 export const AuthProvider = ({ children }) => {
-  const [token, setToken] = useState(localStorage.getItem('token'));
+  const [token, setToken] = useState(null);
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true); // Start loading until checked
   const [error, setError] = useState(null);
 
+  const startSession = useCallback((session) => {
+    setToken(session.token);
+    setUser(session.user);
+    setIsAuthenticated(true);
+  }, []);
+
+  // Sign out this tab only
+  const endSession = useCallback(() => {
+    clearSession();
+    setToken(null);
+    setUser(null);
+    setIsAuthenticated(false);
+  }, []);
+
   useEffect(() => {
     try {
-      const storedToken = localStorage.getItem('token');
-      if (storedToken) {
-        const decoded = jwtDecode(storedToken); // Now contains userId, username
-        if (decoded.exp * 1000 > Date.now()) {
-          setToken(storedToken);
-          // Fetch full user details or rely on token + initial login/signup response
-          const storedUserDetails = localStorage.getItem('userDetails');
-          if (storedUserDetails) {
-            setUser(JSON.parse(storedUserDetails));
-          } else {
-            setUser({ userId: decoded.userId, username: decoded.username }); // Fallback
-          }
-          setIsAuthenticated(true);
+      const session = restoreSession();
+      if (session.token) {
+        const { exp, userId, username } = jwtDecode(session.token);
+        if (exp * 1000 > Date.now()) {
+          startSession({ token: session.token, user: session.user || { id: userId, username } });
         } else {
-          // Token expired
-          localStorage.removeItem('token');
-          localStorage.removeItem('userDetails');
+          clearSession();
         }
       }
     } catch (e) {
-      console.error('AuthContext: Error processing token from localStorage', e);
-      localStorage.removeItem('token'); // Clear invalid token
-      localStorage.removeItem('userDetails');
+      console.error('AuthContext: Error restoring the session', e);
+      clearSession();
     } finally {
       setIsLoading(false); // Finished initial check
     }
-  }, []);
+  }, [startSession]);
+
+  // An expired token fails every request and stops the socket reconnecting, so sign out instead
+  useEffect(() => {
+    if (!token) return undefined;
+    const expiresIn = jwtDecode(token).exp * 1000 - Date.now();
+    const timer = setTimeout(() => {
+      endSession();
+      setError('Your session has expired. Please sign in again.');
+    }, Math.min(expiresIn, MAX_TIMEOUT_MS));
+    return () => clearTimeout(timer);
+  }, [token, endSession]);
+
+  // Follow a logout from another tab of the same account
+  const userId = user?.id;
+  useEffect(
+    () => onLogoutElsewhere((loggedOutId) => loggedOutId === userId && endSession()),
+    [userId, endSession]
+  );
 
   const loginUser = async (email, password) => {
     setError(null); // Clear previous errors
@@ -49,11 +79,8 @@ export const AuthProvider = ({ children }) => {
     try {
       const data = await api.login(email, password);
       if (data.token && data.user) {
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('userDetails', JSON.stringify(data.user));
-        setToken(data.token);
-        setUser(data.user);
-        setIsAuthenticated(true);
+        saveSession(data);
+        startSession(data);
         setIsLoading(false);
         return true;
       }
@@ -68,11 +95,7 @@ export const AuthProvider = ({ children }) => {
       } else {
         setError(errorMessage);
       }
-      localStorage.removeItem('token');
-      localStorage.removeItem('userDetails');
-      setToken(null);
-      setUser(null);
-      setIsAuthenticated(false);
+      endSession();
       setIsLoading(false);
       return false;
     }
@@ -86,17 +109,14 @@ export const AuthProvider = ({ children }) => {
       const data = await api.signup(userData);
       
       if (data.token && data.user) {
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('userDetails', JSON.stringify(data.user));
+        saveSession(data);
         
         // Store workspace details if available
         if (data.workspace) {
           localStorage.setItem('currentWorkspace', JSON.stringify(data.workspace));
         }
         
-        setToken(data.token);
-        setUser(data.user);
-        setIsAuthenticated(true);
+        startSession(data);
         
         // Navigate to the workspace if created
         if (data.workspace) {
@@ -116,18 +136,14 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logoutUser = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('userDetails'); // Clear userDetails on logout
-    setToken(null);
-    setUser(null);
-    setIsAuthenticated(false);
+    if (userId) announceLogout(userId);
+    endSession();
     setError(null);
-    console.log('AuthContext: Logout successful');
   };
 
   const value = {
     token,
-    user, // contains { userId, username, firstName, lastName, email }
+    user, // contains { id, username, firstName, lastName, email }
     isAuthenticated,
     isLoading,
     error,

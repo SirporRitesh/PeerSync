@@ -8,6 +8,7 @@ import connectDB from './config/db.js';
 import { errorHandler, notFound } from './middlewares/errorHandler.js';
 import authRoutes from './routes/auth.js';
 import channelRoutes from './routes/channel.js';
+import mentionRoutes from './routes/mentions.js';
 import messageRoutes from './routes/message.js';
 import starredMessagesRoutes from './routes/starredMessages.js';
 import workspaceRoutes from './routes/workspaceRoutes.js';
@@ -38,6 +39,7 @@ app.use((req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/channels', channelRoutes);
 app.use('/api/messages', messageRoutes);
+app.use('/api/mentions', mentionRoutes);
 app.use('/api/workspace', workspaceRoutes);
 app.use('/api/user', starredMessagesRoutes);
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));

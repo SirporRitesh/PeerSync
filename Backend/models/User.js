@@ -1,8 +1,7 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import Workspace from './Workspace.js';
-import Channel from './Channel.js';
+import createWorkspace from '../utils/createWorkspace.js';
 import HttpError from '../utils/httpError.js';
 
 const userSchema = new mongoose.Schema({
@@ -60,33 +59,11 @@ userSchema.statics.signup = async function (userData) {
 
   // Create Initial Workspace ONLY IF workspaceName is provided
   if (workspaceName) {
-    const WorkspaceModel = mongoose.model('Workspace');
-    workspace = new WorkspaceModel({
+    workspace = await createWorkspace({
       name: workspaceName,
       description: `${firstName}'s initial workspace`,
-      createdBy: savedUser._id,
-      inviteCode: Math.random().toString(36).substring(2, 10).toUpperCase(),
-      members: [{ userId: savedUser._id, role: 'Admin' }],
-      channels: [],
+      userId: savedUser._id,
     });
-
-    const savedWorkspace = await workspace.save();
-
-    // Create default "general" channel with correct workspace reference
-    const ChannelModel = mongoose.model('Channel');
-    const generalChannel = new ChannelModel({
-      name: 'general',
-      description: 'Default general channel',
-      workspace: savedWorkspace._id,  // Set workspace reference correctly
-      createdBy: savedUser._id,
-      members: [savedUser._id]  // Add creator as first member
-    });
-
-    const savedChannel = await generalChannel.save();
-    savedWorkspace.channels.push(savedChannel._id);
-    await savedWorkspace.save();
-
-    workspace = savedWorkspace;
   }
 
   const token = jwt.sign(

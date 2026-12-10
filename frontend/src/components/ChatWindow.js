@@ -20,10 +20,15 @@ import { useNotifier } from '../contexts/NotificationContext'; // Import
 import PinnedMessagesBar from './PinnedMessagesBar';
 import PinLimitModal from './PinLimitModal';
 import MessageActionsMenu from './MessageActionsMenu';
+import NoWorkspace from './NoWorkspace';
+import TypingIndicator from './TypingIndicator';
+import { useTypingSender } from '../hooks/useTyping';
+
+const HIGHLIGHT_MS = 2000;
+const HIGHLIGHT_GIVE_UP_MS = 10000;
 
 export default function ChatWindow() {
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(null);
 
   const [menuAnchorEl, setMenuAnchorEl] = useState(null);
@@ -32,8 +37,6 @@ export default function ChatWindow() {
   const [pinLimitModalOpen, setPinLimitModalOpen] = useState(false);
   const [pendingPinMessage, setPendingPinMessage] = useState(null);
 
-  const [highlightedMessageId, setHighlightedMessageId] = useState(null);
-
   const {
     messages,
     selectedChannelId,
@@ -41,8 +44,14 @@ export default function ChatWindow() {
     error: chatError,
     selectedWorkspace,
     currentChannelPinnedMessages,
-    removeMessageFromState // If implemented in context
+    addMessage,
+    socket,
+    workspaces,
+    isLoadingWorkspaces,
+    highlightedMessageId,
+    setHighlightedMessageId,
   } = useChat();
+  const setTyping = useTypingSender(socket, selectedChannelId);
 
   const { user: authUser } = useAuth();
   const { isMessageStarred, starMessage, unstarMessage } = useUserPreferences();
@@ -57,25 +66,30 @@ export default function ChatWindow() {
     scrollToBottom();
   }, [messages]);
 
-  useEffect(() => {
+  // The input stays enabled (and focused) while sending, so send one at a time to keep the order
+  const sendQueue = useRef(Promise.resolve());
+  const latestAddMessage = useRef(addMessage); // it changes with the open channel
+  latestAddMessage.current = addMessage;
+
+  const handleSendMessage = () => {
+    const content = draft.trim();
+    if (!content || !selectedChannelId) return;
+    const channelId = selectedChannelId;
+
+    setDraft('');
     setSendError(null);
-  }, [draft]);
+    setTyping(false);
 
-  const handleSendMessage = async () => {
-    if (!draft.trim() || !selectedChannelId || sending) return;
-
-    setSending(true);
-    setSendError(null);
-
-    try {
-      await api.postMessage(selectedChannelId, draft.trim());
-      setDraft('');
-    } catch (err) {
-      console.error("Error sending message:", err);
-      setSendError(err.response?.data?.message || "Failed to send message.");
-    } finally {
-      setSending(false);
-    }
+    sendQueue.current = sendQueue.current.then(async () => {
+      try {
+        const { message } = await api.postMessage(channelId, content);
+        latestAddMessage.current(message); // shows it even if the socket is down; duplicates are ignored
+      } catch (err) {
+        console.error("Error sending message:", err);
+        setSendError(err.response?.data?.message || "Failed to send message.");
+        setDraft((current) => (current ? `${content}\n${current}` : content)); // don't lose the text
+      }
+    });
   };
 
   const formatTimestamp = (timestamp) => {
@@ -106,7 +120,7 @@ export default function ChatWindow() {
   // --- Permission Checks ---
   const canPinMessages = () => {
     if (!authUser || !selectedWorkspace || !selectedWorkspace.members) return false;
-    const currentUserMember = selectedWorkspace.members.find(m => m.userId._id === authUser.id);
+    const currentUserMember = selectedWorkspace.members.find(m => m?.userId?._id === authUser.id);
     return currentUserMember?.role === 'Admin';
   };
 
@@ -214,24 +228,22 @@ export default function ChatWindow() {
     alert("Forward message functionality not yet implemented.");
   };
 
-  // Highlight effect
+  // Scroll to a message and highlight it briefly (from pinned messages and "go to message")
   useEffect(() => {
-    if (highlightedMessageId && messages.length > 0) {
-      const element = document.getElementById(`message-${highlightedMessageId}`);
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        element.classList.add('message-highlight');
-        setTimeout(() => {
-          element.classList.remove('message-highlight');
-          setHighlightedMessageId(null);
-        }, 1500);
-      } else {
-        setHighlightedMessageId(null);
-      }
-    }
+    if (!highlightedMessageId || messages.length === 0) return undefined;
+    const element = document.getElementById(`message-${highlightedMessageId}`);
+    element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // If it isn't there yet, its channel may still be loading
+    const timer = setTimeout(
+      () => setHighlightedMessageId(null),
+      element ? HIGHLIGHT_MS : HIGHLIGHT_GIVE_UP_MS
+    );
+    return () => clearTimeout(timer);
   }, [messages, highlightedMessageId, setHighlightedMessageId]);
 
   const showNotification = useNotifier();
+
+  const hasNoWorkspace = !isLoadingWorkspaces && !chatError && workspaces.length === 0;
 
   return (
     <Box
@@ -249,7 +261,7 @@ export default function ChatWindow() {
     >
       {selectedChannelId && <PinnedMessagesBar />}
 
-      <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 2, position: 'relative' }}>
+      <Box sx={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', p: 2, position: 'relative' }}>
         {isLoadingMessages && (
           <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
             <CircularProgress />
@@ -262,7 +274,9 @@ export default function ChatWindow() {
           </Box>
         )}
 
-        {!isLoadingMessages && !chatError && messages.length === 0 && (
+        {hasNoWorkspace && <NoWorkspace />}
+
+        {!hasNoWorkspace && !isLoadingMessages && !chatError && messages.length === 0 && (
           <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
             <Typography color="text.secondary">No messages yet. Start the conversation!</Typography>
           </Box>
@@ -278,6 +292,9 @@ export default function ChatWindow() {
               mb: 1.5,
               py: 0.5,
               position: 'relative',
+              borderRadius: 1,
+              transition: 'background-color 0.4s',
+              bgcolor: msg._id === highlightedMessageId ? 'rgba(255, 214, 0, 0.35)' : 'transparent',
               '&:hover .message-actions-button': {
                 opacity: 1,
               },
@@ -337,6 +354,7 @@ export default function ChatWindow() {
         />
       )}
 
+      <TypingIndicator />
       <Box sx={{ p: 2, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}>
         {sendError && (
           <Alert severity="error" sx={{ mb: 1 }} onClose={() => setSendError(null)}>
@@ -365,14 +383,18 @@ export default function ChatWindow() {
             maxRows={10}
             placeholder={selectedChannelId ? "Message..." : "Select a channel to send messages"}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setSendError(null);
+              setTyping(Boolean(e.target.value.trim()));
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 handleSendMessage();
               }
             }}
-            disabled={!selectedChannelId || sending}
+            disabled={!selectedChannelId}
             sx={{ p: 1.5, fontSize: '0.95rem', lineHeight: 1.45, flexGrow: 1 }}
           />
         </Paper>

@@ -1,6 +1,7 @@
 // src/components/WorkspaceSwitcher.js
 import React from 'react';
 import {
+  Badge,
   Box,
   Button,
   Menu,
@@ -11,6 +12,8 @@ import {
   ListItemIcon,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import LogoutIcon from '@mui/icons-material/Logout';
 import MeetingRoomIcon from '@mui/icons-material/MeetingRoom';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
@@ -27,8 +30,14 @@ function WorkspaceSwitcher({
   handleJoinWorkspaceClick,
   handleCreateWorkspaceClick,
   handleLeaveWorkspaceClick,
+  handleCopyToClipboard,
+  handleLogout,
   user,
+  unreadCounts,
 }) {
+  const countUnread = (workspace) =>
+    (workspace.channels || []).reduce((total, ch) => total + (unreadCounts[ch._id] || 0), 0);
+
   return (
     <>
       {/* Workspace Switcher Header */}
@@ -108,7 +117,8 @@ function WorkspaceSwitcher({
               selected={ws._id === selectedWorkspace?._id}
               onClick={() => handleWorkspaceSelect(ws._id)}
             >
-              {ws.name}
+              <Box component="span" sx={{ flexGrow: 1, mr: 3 }}>{ws.name}</Box>
+              <Badge badgeContent={countUnread(ws)} max={99} sx={{ mr: 1 }} />
             </MenuItem>
           ))
         )}
@@ -128,6 +138,19 @@ function WorkspaceSwitcher({
           </ListItemIcon>
           Create Workspace
         </MenuItem>
+        {selectedWorkspace?.inviteCode && (
+          <MenuItem
+            onClick={() => {
+              handleWorkspaceMenuClose();
+              handleCopyToClipboard(selectedWorkspace.inviteCode);
+            }}
+          >
+            <ListItemIcon>
+              <ContentCopyIcon fontSize="small" />
+            </ListItemIcon>
+            Invite code: {selectedWorkspace.inviteCode}
+          </MenuItem>
+        )}
         {selectedWorkspace && (
           <MenuItem onClick={handleLeaveWorkspaceClick} sx={{ color: 'error.main' }}>
             <ListItemIcon>
@@ -136,6 +159,13 @@ function WorkspaceSwitcher({
             Leave Workspace
           </MenuItem>
         )}
+        <Divider sx={{ my: 0.5 }} />
+        <MenuItem onClick={handleLogout}>
+          <ListItemIcon>
+            <LogoutIcon fontSize="small" />
+          </ListItemIcon>
+          Log out
+        </MenuItem>
       </Menu>
     </>
   );

@@ -3,18 +3,18 @@ import express from 'express';
 import User from '../models/User.js';
 import Workspace from '../models/Workspace.js';
 import { verifyToken } from '../middlewares/authMiddleware.js';
+import { emitWorkspaceUpdated } from '../socket/notify.js';
 import { channelRoom, userRoom } from '../socket/rooms.js';
 import { assertObjectId } from '../utils/access.js';
 import asyncHandler from '../utils/asyncHandler.js';
+import createWorkspace from '../utils/createWorkspace.js';
 import HttpError from '../utils/httpError.js';
 
 const router = express.Router();
 
-// Utility to generate a random invite code
-const generateInviteCode = () => Math.random().toString(36).substring(2, 10).toUpperCase();
-
+// `userId` can be null on old member entries
 const findMember = (workspace, userId) =>
-  workspace.members.find((member) => member.userId.equals(userId));
+  workspace.members.find((member) => member.userId?.equals(userId));
 
 const requireWorkspace = async (workspaceId) => {
   assertObjectId(workspaceId, 'workspace ID');
@@ -42,16 +42,12 @@ router.get('/', verifyToken, asyncHandler(async (req, res) => {
 // Create a new workspace
 router.post('/', verifyToken, asyncHandler(async (req, res) => {
   const { name, description } = req.body;
-  if (!name) throw new HttpError(400, 'Workspace name is required');
+  if (typeof name !== 'string' || !name.trim()) {
+    throw new HttpError(400, 'Workspace name is required');
+  }
 
-  const workspace = await Workspace.create({
-    name,
-    description,
-    createdBy: req.user._id,
-    inviteCode: generateInviteCode(),
-    members: [{ userId: req.user._id, role: 'Admin' }],
-    channels: [],
-  });
+  const workspace = await createWorkspace({ name: name.trim(), description, userId: req.user._id });
+  emitWorkspaceUpdated(req.io, workspace, req.user._id); // the creator's other tabs
   res.status(201).json({ message: 'Workspace created', workspace });
 }));
 
@@ -87,6 +83,7 @@ router.post('/invite', verifyToken, asyncHandler(async (req, res) => {
 
   workspace.members.push({ userId: req.user._id, role: 'Member' });
   await workspace.save();
+  emitWorkspaceUpdated(req.io, workspace, req.user._id);
   res.status(200).json({ message: 'You have successfully joined the workspace' });
 }));
 
@@ -95,7 +92,7 @@ router.post('/join', verifyToken, asyncHandler(async (req, res) => {
   const { inviteCode } = req.body;
   if (typeof inviteCode !== 'string') throw new HttpError(400, 'Invite code is required');
 
-  const workspace = await Workspace.findOne({ inviteCode: inviteCode.toUpperCase() });
+  const workspace = await Workspace.findOne({ inviteCode: inviteCode.trim().toUpperCase() });
   if (!workspace) throw new HttpError(400, 'Invalid invite code or workspace not found');
   if (findMember(workspace, req.user._id)) {
     throw new HttpError(400, 'You are already a member of this workspace');
@@ -103,6 +100,7 @@ router.post('/join', verifyToken, asyncHandler(async (req, res) => {
 
   workspace.members.push({ userId: req.user._id, role: 'Member' });
   await workspace.save();
+  emitWorkspaceUpdated(req.io, workspace, req.user._id);
 
   // Return the joined workspace so the frontend can update its context if needed
   await workspace.populate([
@@ -133,6 +131,7 @@ router.post('/:workspaceId/members/add', verifyToken, asyncHandler(async (req, r
 
   workspace.members.push({ userId: userToAdd._id, role: 'Member' });
   await workspace.save();
+  emitWorkspaceUpdated(req.io, workspace, userToAdd._id);
 
   await workspace.populate([
     { path: 'channels' },
@@ -164,6 +163,7 @@ router.delete('/:workspaceId/members/me', verifyToken, asyncHandler(async (req, 
   if (workspace.channels.length) {
     req.io.in(userRoom(userId)).socketsLeave(workspace.channels.map(channelRoom));
   }
+  emitWorkspaceUpdated(req.io, workspace, userId);
 
   res.status(200).json({ message: 'Successfully left the workspace.' });
 }));

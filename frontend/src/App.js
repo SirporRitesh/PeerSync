@@ -5,6 +5,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import ChatWindow from './components/ChatWindow';
+import WorkspaceDialog from './components/WorkspaceDialog';
 import LoginPage from './pages/LoginPage';
 import SignupPage from './pages/SignupPage';
 import { theme } from './theme';
@@ -30,6 +31,7 @@ function MainAppLayout() {
         <TopBar />
         <ChatWindow />
       </Box>
+      <WorkspaceDialog />
     </Box>
   );
 }

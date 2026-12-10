@@ -10,7 +10,7 @@ import ChannelSection from './ChannelSection';
 import DirectMessagesSection from './DirectMessagesSection'; // ✅ corrected
 import MembersSection from './MembersSection';              // ✅ corrected name
 import AddUserDialog from './AddUserDialog';
-import LeaveWorkspaceDialog from './LeaveWorkspaceDialog';  // ✅ corrected name
+import LeaveWorkspaceModal from './LeaveWorkspaceModal';
 
 export default function Sidebar() {
   // Global context
@@ -24,6 +24,7 @@ export default function Sidebar() {
     isLoadingChannels,
     selectChannel,
     onlineUserIds,
+    unreadCounts,
     fetchInitialWorkspaces,
   } = useChat();
 
@@ -63,6 +64,7 @@ export default function Sidebar() {
         selectedWorkspace={selectedWorkspace}
         isLoadingWorkspaces={isLoadingWorkspaces}
         selectWorkspace={selectWorkspace}
+        unreadCounts={unreadCounts}
         {...sidebarUI}
       />
 
@@ -74,6 +76,7 @@ export default function Sidebar() {
           isLoadingChannels={isLoadingChannels}
           selectedChannelId={selectedChannelId}
           selectChannel={selectChannel}
+          unreadCounts={unreadCounts}
           {...sidebarUI}
         />
         <DirectMessagesSection
@@ -99,8 +102,8 @@ export default function Sidebar() {
       />
 
       {sidebarUI.leaveModalOpen && (
-        <LeaveWorkspaceDialog
-          open={sidebarUI.leaveModalOpen}
+        <LeaveWorkspaceModal
+          isOpen={sidebarUI.leaveModalOpen}
           onClose={() => sidebarUI.setLeaveModalOpen(false)}
           otherWorkspaces={sidebarUI.otherWorkspaces}
           selectWorkspace={selectWorkspace}

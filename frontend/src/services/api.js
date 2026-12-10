@@ -1,6 +1,7 @@
 // src/services/api.js
 import axios from 'axios';
 import { API_BASE_URL } from '../config';
+import { getToken } from './session';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 
@@ -15,7 +16,7 @@ const apiClient = axios.create({
 // Request Interceptor: Attaches the JWT token to requests
 apiClient.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const token = getToken();
     if (token) {
       config.headers['Authorization'] = `Bearer ${token}`;
     }
@@ -92,6 +93,11 @@ export const fetchWorkspaceDetails = async (workspaceId) => {
   return response.data; // Single workspace object with channels populated
 };
 
+export const createWorkspace = async (name) => {
+  const response = await apiClient.post('/workspace', { name });
+  return response.data; // { message, workspace }
+};
+
 export const addUserToWorkspace = async (workspaceId, identifier) => {
   const response = await apiClient.post(`/workspace/${workspaceId}/members/add`, { identifier });
   return response.data;
@@ -99,7 +105,7 @@ export const addUserToWorkspace = async (workspaceId, identifier) => {
 
 // --- Workspace Membership ---
 export const leaveWorkspace = async (workspaceId) => {
-  const response = await apiClient.post(`/workspace/${workspaceId}/leave`);
+  const response = await apiClient.delete(`/workspace/${workspaceId}/members/me`);
   return response.data;
 };
 
@@ -112,6 +118,11 @@ export const joinWorkspace = async (inviteCode) => {
 export const fetchChannelDetails = async (channelId) => {
   const response = await apiClient.get(`/channels/${channelId}`);
   return response.data; // Channel object potentially with messages
+};
+
+export const fetchUnreadCounts = async () => {
+  const response = await apiClient.get('/channels/unread');
+  return response.data; // { [channelId]: count }
 };
 
 export const createChannel = async (workspaceId, name) => {
@@ -133,6 +144,17 @@ export const fetchMessagesForChannel = async (channelId) => {
 // Add this robust deleteMessage function
 export const deleteMessage = async (messageId) => {
   const response = await apiClient.delete(`/messages/${messageId}`);
+  return response.data;
+};
+
+// --- Mentions ---
+export const fetchMentions = async () => {
+  const response = await apiClient.get('/mentions');
+  return response.data; // { unreadCount, mentions }
+};
+
+export const markMentionsRead = async () => {
+  const response = await apiClient.post('/mentions/read');
   return response.data;
 };
 

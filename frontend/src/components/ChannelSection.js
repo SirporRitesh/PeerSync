@@ -11,6 +11,7 @@ import {
   List,
   ListItem,
   Input,
+  Badge,
 } from '@mui/material';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -24,6 +25,7 @@ function ChannelSection({
   isLoadingChannels,
   selectedChannelId,
   selectChannel,
+  unreadCounts,
   workspaces,
   fetchInitialWorkspaces,
   selectWorkspace,
@@ -103,9 +105,16 @@ function ChannelSection({
                   key={ch._id}
                   selected={selectedChannelId === ch._id}
                   onClick={() => selectChannel(ch._id)}
-                  sx={{ pl: 3 }}
+                  sx={{ pl: 3, pr: 3 }}
                 >
-                  <ListItemText primary={ch.name} />
+                  <ListItemText
+                    primary={ch.name}
+                    primaryTypographyProps={{
+                      noWrap: true,
+                      fontWeight: unreadCounts[ch._id] ? 'bold' : 'normal',
+                    }}
+                  />
+                  <Badge badgeContent={unreadCounts[ch._id] || 0} max={99} />
                 </ListItemButton>
               ))}
             {/* Inline Add Channel Input */}

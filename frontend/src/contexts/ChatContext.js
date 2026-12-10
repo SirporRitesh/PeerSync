@@ -1,13 +1,27 @@
 import React, { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { useAuth } from './AuthContext';
 import * as api from '../services/api';
+import { getToken } from '../services/session';
 import { useSocket } from '../hooks/useSocket';
+import { useChannelActivity } from '../hooks/useChannelActivity';
+
+const JOIN_TIMEOUT_MS = 5000;
+
+// Combine freshly loaded history with any newer messages that arrived live while it was loading
+const mergeMessages = (loaded, current, channelId) => {
+  const loadedIds = new Set(loaded.map((msg) => msg._id));
+  const lastLoadedAt = loaded[loaded.length - 1]?.createdAt || '';
+  const newer = current.filter(
+    (msg) => msg.channel === channelId && !loadedIds.has(msg._id) && msg.createdAt >= lastLoadedAt
+  );
+  return [...loaded, ...newer];
+};
 
 const ChatContext = createContext(null);
 
 export const ChatProvider = ({ children }) => {
-  const { isAuthenticated, user } = useAuth();
-  const { socket, on, emit, isConnected } = useSocket();
+  const { isAuthenticated } = useAuth();
+  const { socket, isConnected } = useSocket();
 
   const [workspaces, setWorkspaces] = useState([]);
   const [selectedWorkspace, setSelectedWorkspace] = useState(null);
@@ -22,25 +36,23 @@ export const ChatProvider = ({ children }) => {
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
 
-  const hasManuallySelectedWorkspace = useRef(false);
+  const [workspaceDialog, setWorkspaceDialog] = useState(null); // 'create' | 'join' | null
 
-  // Select a channel
-  const selectChannel = useCallback(async (channelId) => {
-    setSelectedChannelId(channelId);
-    setMessages([]);
-    setCurrentChannelPinnedMessages([]);
-    if (channelId) {
-      try {
-        const channelData = await api.fetchChannelDetails(channelId);
-        setCurrentChannelPinnedMessages(channelData.pinnedMessages || []);
-      } catch (err) {
-        setCurrentChannelPinnedMessages([]);
-      }
-    }
-  }, []);
+  const hasManuallySelectedWorkspace = useRef(false);
+  // Current selection, readable from callbacks without re-creating (and re-running) them on each change
+  const selection = useRef({});
+  selection.current = { workspaceId: selectedWorkspace?._id, channelId: selectedChannelId };
+  // Number the requests, so a slow old response can't overwrite a newer one
+  const listRequest = useRef(0);
+  const selectRequest = useRef(0);
+  const loadedChannelId = useRef(null); // the channel that `messages` belongs to
+
+  // Select a channel (the effect below loads it)
+  const selectChannel = useCallback((channelId) => setSelectedChannelId(channelId), []);
 
   // Select a workspace and fetch its details
   const selectWorkspace = useCallback(async (workspaceId, isAutoSelect = false) => {
+    const request = ++selectRequest.current;
     if (!workspaceId) {
       setSelectedWorkspace(null);
       setChannels([]);
@@ -53,9 +65,10 @@ export const ChatProvider = ({ children }) => {
       hasManuallySelectedWorkspace.current = true;
     }
 
+    const { workspaceId: previousWorkspaceId, channelId: previousChannelId } = selection.current;
     setIsLoadingChannels(true);
     // Reset channel/messages if it's a different workspace or forced auto-select
-    if (selectedWorkspace?._id !== workspaceId || isAutoSelect) {
+    if (previousWorkspaceId !== workspaceId || isAutoSelect) {
       setSelectedChannelId(null);
       setMessages([]);
     }
@@ -63,11 +76,12 @@ export const ChatProvider = ({ children }) => {
 
     try {
       const workspaceDetails = await api.fetchWorkspaceDetails(workspaceId);
+      if (request !== selectRequest.current) return;
       setSelectedWorkspace(workspaceDetails);
       const channelsFromApi = workspaceDetails?.channels || [];
       setChannels(channelsFromApi);
 
-      if (channelsFromApi.length > 0 && (isAutoSelect || !selectedChannelId)) {
+      if (channelsFromApi.length > 0 && (isAutoSelect || !previousChannelId)) {
         selectChannel(channelsFromApi[0]._id);
       } else if (channelsFromApi.length === 0) {
         setSelectedChannelId(null);
@@ -75,30 +89,34 @@ export const ChatProvider = ({ children }) => {
       }
       // If already selected and it's still in the new list, keep it
     } catch (err) {
+      if (request !== selectRequest.current) return;
       setError("Failed to load workspace details.");
       setSelectedWorkspace(null);
       setChannels([]);
       setSelectedChannelId(null);
       setMessages([]);
     } finally {
-      setIsLoadingChannels(false);
+      if (request === selectRequest.current) setIsLoadingChannels(false);
     }
-  }, [selectedWorkspace, selectChannel, selectedChannelId]);
+  }, [selectChannel]);
 
   // Fetch workspaces when user authenticates (initial load)
   const fetchInitialWorkspaces = useCallback(async () => {
-    if (isAuthenticated) {
+    const request = ++listRequest.current;
+    // Not `isAuthenticated`: right after signing up, callers still hold a copy from before
+    if (getToken()) {
       setIsLoadingWorkspaces(true);
       setError(null);
       hasManuallySelectedWorkspace.current = false;
 
       try {
         const data = await api.fetchWorkspaces();
+        if (request !== listRequest.current) return;
         setWorkspaces(data || []);
 
         if (data && data.length > 0) {
           // Auto-select first workspace ONLY IF no workspace is selected yet OR selected one is not in the fetched list.
-          if (!selectedWorkspace || !data.find(ws => ws._id === selectedWorkspace._id)) {
+          if (!data.some(ws => ws._id === selection.current.workspaceId)) {
             await selectWorkspace(data[0]._id, true);
           }
           // If already selected and valid, do nothing here
@@ -109,6 +127,8 @@ export const ChatProvider = ({ children }) => {
           setMessages([]);
         }
       } catch (err) {
+        // A failed background refresh must not wipe what's already on screen
+        if (request !== listRequest.current || selection.current.workspaceId) return;
         setError("Failed to load workspaces.");
         setWorkspaces([]);
         setSelectedWorkspace(null);
@@ -116,9 +136,14 @@ export const ChatProvider = ({ children }) => {
         setSelectedChannelId(null);
         setMessages([]);
       } finally {
-        setIsLoadingWorkspaces(false);
+        if (request === listRequest.current) setIsLoadingWorkspaces(false);
       }
     } else {
+      selectRequest.current += 1; // ignore whatever is still loading for the old session
+      setIsLoadingWorkspaces(false);
+      setIsLoadingChannels(false);
+      setWorkspaceDialog(null);
+      setOnlineUserIds(new Set());
       setWorkspaces([]);
       setSelectedWorkspace(null);
       setChannels([]);
@@ -127,37 +152,71 @@ export const ChatProvider = ({ children }) => {
       setError(null);
       hasManuallySelectedWorkspace.current = false;
     }
-    // Note: selectedWorkspace is removed from deps to break the loop.
-  }, [isAuthenticated, selectWorkspace]);
+  }, [selectWorkspace]);
 
   // Fetch workspaces on auth change
   useEffect(() => {
     fetchInitialWorkspaces();
-  }, [fetchInitialWorkspaces]);
+  }, [isAuthenticated, fetchInitialWorkspaces]);
 
-  // Fetch messages when selectedChannelId changes
+  // Switch to a workspace that was just created or joined
+  const enterWorkspace = useCallback(async (workspaceId) => {
+    await fetchInitialWorkspaces();
+    await selectWorkspace(workspaceId, true);
+  }, [fetchInitialWorkspaces, selectWorkspace]);
+
+  // Join and load the selected channel. Runs again after a reconnect, because the server forgets
+  // rooms when a connection drops and we may have missed messages.
   useEffect(() => {
-    if (selectedChannelId && isAuthenticated) {
-      setIsLoadingMessages(true);
-      setError(null);
-      api.fetchMessagesForChannel(selectedChannelId)
-        .then(data => {
-          const messagesToSet = Array.isArray(data) ? data : (data?.messages || []);
-          setMessages(messagesToSet);
-        })
-        .catch(err => {
-          if (err.response?.status !== 401) {
-            setError("Failed to load messages for the channel.");
-          }
-          setMessages([]);
-        })
-        .finally(() => {
-          setIsLoadingMessages(false);
-        });
-    } else if (!selectedChannelId) {
+    if (loadedChannelId.current !== selectedChannelId) {
+      loadedChannelId.current = null;
       setMessages([]);
+      setCurrentChannelPinnedMessages([]);
     }
-  }, [selectedChannelId, isAuthenticated]);
+    if (!selectedChannelId || !isAuthenticated) {
+      setIsLoadingMessages(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const isFirstLoad = loadedChannelId.current === null;
+
+    const load = async () => {
+      if (isFirstLoad) {
+        setIsLoadingMessages(true);
+        setError(null);
+      }
+      try {
+        // Join before fetching, so nothing sent in between is lost
+        if (isConnected) {
+          await socket
+            .timeout(JOIN_TIMEOUT_MS)
+            .emitWithAck('joinChannel', selectedChannelId)
+            .catch(() => {}); // history still loads without live updates
+        }
+        if (cancelled) return;
+        const [history, channel] = await Promise.all([
+          api.fetchMessagesForChannel(selectedChannelId),
+          api.fetchChannelDetails(selectedChannelId),
+        ]);
+        if (cancelled) return;
+        loadedChannelId.current = selectedChannelId;
+        setMessages((current) => mergeMessages(history, current, selectedChannelId));
+        setCurrentChannelPinnedMessages(channel.pinnedMessages || []);
+      } catch (err) {
+        // After a reconnect, keep showing what we already have
+        if (!cancelled && isFirstLoad) setError("Failed to load messages for the channel.");
+      } finally {
+        if (!cancelled) setIsLoadingMessages(false);
+      }
+    };
+    load();
+
+    return () => {
+      cancelled = true;
+      if (socket?.connected) socket.emit('leaveChannel', selectedChannelId);
+    };
+  }, [selectedChannelId, isAuthenticated, socket, isConnected]);
 
   // --- Socket event handlers ---
   const addMessage = useCallback((newMessage) => {
@@ -171,45 +230,76 @@ export const ChatProvider = ({ children }) => {
   }, [selectedChannelId]);
 
   const removeMessageFromState = useCallback((messageIdToRemove) => {
-    console.log(`[ChatContext] Removing message ${messageIdToRemove} from state.`);
     setMessages(prevMessages => prevMessages.filter(msg => msg._id !== messageIdToRemove));
   }, []);
 
   const updateChannelPins = useCallback((data) => {
     if (data && data.channelId === selectedChannelId) {
-      console.log("[ChatContext] Received 'channelPinsUpdated'", data.pinnedMessages);
       setCurrentChannelPinnedMessages(data.pinnedMessages || []);
     }
   }, [selectedChannelId]);
 
   const updateOnlineUsers = useCallback((userIdsArray) => {
-    console.log("[ChatContext] Received 'onlineUsersUpdate' event with user IDs:", userIdsArray);
     setOnlineUserIds(new Set(userIdsArray));
   }, []);
 
-  useEffect(() => {
-    const cleanupFunctions = [];
-
-    if (isConnected && isAuthenticated) {
-      console.log("[ChatContext] Socket connected and user authenticated, setting up app-specific listeners.");
-
-      cleanupFunctions.push(on('message', addMessage));
-      cleanupFunctions.push(on('messageDeleted', ({ channelId: deletedInChannelId, messageId: deletedMessageId }) => {
-        if (deletedInChannelId === selectedChannelId) {
-          removeMessageFromState(deletedMessageId);
-        }
-      }));
-      cleanupFunctions.push(on('channelPinsUpdated', updateChannelPins));
-      cleanupFunctions.push(on('onlineUsersUpdate', updateOnlineUsers));
-    } else {
-      console.log("[ChatContext] Socket not connected or user not authenticated. Listeners not set up.");
+  // Reload channels and members after they changed on the server
+  const refreshWorkspaces = useCallback(async () => {
+    await fetchInitialWorkspaces(); // also switches away from a workspace we no longer belong to
+    const { workspaceId } = selection.current;
+    if (!workspaceId) return;
+    try {
+      const details = await api.fetchWorkspaceDetails(workspaceId);
+      if (selection.current.workspaceId !== workspaceId) return; // switched while loading
+      setSelectedWorkspace(details);
+      setChannels(details.channels || []);
+    } catch (err) {
+      console.error('Failed to refresh workspace:', err.message);
     }
+  }, [fetchInitialWorkspaces]);
 
-    return () => {
-      console.log("[ChatContext] Cleaning up all app-specific socket listeners.");
-      cleanupFunctions.forEach(cleanup => cleanup());
+  // Catch up on changes missed while disconnected
+  const wasDisconnected = useRef(false);
+  useEffect(() => {
+    if (!socket) {
+      wasDisconnected.current = false;
+      return undefined;
+    }
+    if (isConnected && wasDisconnected.current) {
+      wasDisconnected.current = false;
+      refreshWorkspaces();
+    }
+    const onDisconnect = () => {
+      wasDisconnected.current = true;
     };
-  }, [isConnected, isAuthenticated, on, addMessage, removeMessageFromState, updateChannelPins, updateOnlineUsers, selectedChannelId]);
+    socket.on('disconnect', onDisconnect);
+    return () => socket.off('disconnect', onDisconnect);
+  }, [socket, isConnected, refreshWorkspaces]);
+
+  // Attached as soon as the socket exists, so the first presence update isn't missed
+  useEffect(() => {
+    if (!socket) return undefined;
+    const handlers = {
+      message: addMessage,
+      messageDeleted: ({ channelId, messageId }) => {
+        if (channelId === selectedChannelId) removeMessageFromState(messageId);
+      },
+      channelPinsUpdated: updateChannelPins,
+      onlineUsersUpdate: updateOnlineUsers,
+      workspaceUpdated: refreshWorkspaces,
+    };
+    Object.entries(handlers).forEach(([event, handler]) => socket.on(event, handler));
+    return () => {
+      Object.entries(handlers).forEach(([event, handler]) => socket.off(event, handler));
+    };
+  }, [socket, addMessage, removeMessageFromState, updateChannelPins, updateOnlineUsers, refreshWorkspaces, selectedChannelId]);
+
+  const openChannel = useCallback(async (workspaceId, channelId) => {
+    if (selection.current.workspaceId !== workspaceId) await selectWorkspace(workspaceId);
+    selectChannel(channelId);
+  }, [selectWorkspace, selectChannel]);
+
+  const unreadCounts = useChannelActivity({ socket, isConnected, selectedChannelId, openChannel });
 
   // --- Go to message logic ---
   const handleGoToMessage = useCallback(
@@ -249,6 +339,12 @@ export const ChatProvider = ({ children }) => {
     isLoadingMessages,
     error,
     onlineUserIds,
+    unreadCounts,
+    socket,
+    addMessage,
+    workspaceDialog,
+    setWorkspaceDialog,
+    enterWorkspace,
     selectWorkspace,
     selectChannel,
     fetchInitialWorkspaces,

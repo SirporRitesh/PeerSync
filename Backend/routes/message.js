@@ -2,10 +2,12 @@ import express from 'express';
 import Message from '../models/Message.js';
 import Channel from '../models/Channel.js';
 import { verifyToken } from '../middlewares/authMiddleware.js';
-import { channelRoom } from '../socket/rooms.js';
-import { requireChannelAccess } from '../utils/access.js';
+import { emitChannelActivity } from '../socket/notify.js';
+import { channelRoom, userRoom } from '../socket/rooms.js';
+import { loadChannelAccess, requireChannelAccess } from '../utils/access.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import HttpError from '../utils/httpError.js';
+import { recordMentions } from '../utils/mentions.js';
 
 const router = express.Router();
 
@@ -15,7 +17,7 @@ router.post('/', verifyToken, asyncHandler(async (req, res) => {
   if (!channelId || typeof content !== 'string' || !content.trim()) {
     throw new HttpError(400, 'Channel ID and message content are required');
   }
-  await requireChannelAccess(channelId, req.user.id);
+  const { channel, workspace } = await loadChannelAccess(channelId, req.user.id);
 
   const message = await Message.create({
     content: content.trim(),
@@ -27,6 +29,16 @@ router.post('/', verifyToken, asyncHandler(async (req, res) => {
   await message.populate('sender', 'username _id firstName lastName');
 
   req.io.to(channelRoom(channelId)).emit('message', message);
+
+  // The message is already sent, so a problem here mustn't report it as failed
+  const mentions = await recordMentions({ workspace, channel, message }).catch((err) => {
+    console.error('[recordMentions]', err);
+    return [];
+  });
+  mentions.forEach(({ userId, mention }) => req.io.to(userRoom(userId)).emit('mention', mention));
+  const mentionedUserIds = mentions.map(({ userId }) => userId);
+  emitChannelActivity(req.io, { workspace, channel, message, mentionedUserIds });
+
   res.status(201).json({ message });
 }));
 

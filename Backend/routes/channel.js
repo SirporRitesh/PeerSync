@@ -4,10 +4,12 @@ import Workspace from '../models/Workspace.js';
 import Channel from '../models/Channel.js';
 import Message from '../models/Message.js';
 import { verifyToken } from '../middlewares/authMiddleware.js';
+import { emitWorkspaceUpdated } from '../socket/notify.js';
 import { channelRoom } from '../socket/rooms.js';
 import { assertObjectId, requireChannelAccess } from '../utils/access.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import HttpError from '../utils/httpError.js';
+import { getUnreadCounts } from '../utils/unread.js';
 
 const router = express.Router();
 
@@ -29,6 +31,11 @@ const broadcastPins = async (io, channelId) => {
   return pinnedMessages;
 };
 
+// GET /api/channels/unread - Unread counts by channel ID (must stay above /:id)
+router.get('/unread', verifyToken, asyncHandler(async (req, res) => {
+  res.status(200).json(await getUnreadCounts(req.user._id));
+}));
+
 // GET /api/channels/:id - Get channel details by ID
 router.get('/:id', verifyToken, asyncHandler(async (req, res) => {
   const channel = await requireChannelAccess(req.params.id, req.user.id);
@@ -48,7 +55,7 @@ router.post('/', verifyToken, asyncHandler(async (req, res) => {
 
   const workspace = await Workspace.findById(workspaceId);
   if (!workspace) throw new HttpError(404, 'Workspace not found');
-  if (!workspace.members.some((member) => member.userId.equals(userId))) {
+  if (!workspace.members.some((member) => member.userId?.equals(userId))) {
     throw new HttpError(403, 'You are not a member of this workspace');
   }
 
@@ -68,6 +75,7 @@ router.post('/', verifyToken, asyncHandler(async (req, res) => {
   });
   workspace.channels.push(channel._id);
   await workspace.save();
+  emitWorkspaceUpdated(req.io, workspace, userId);
 
   res.status(201).json({ message: 'Channel created successfully', channel });
 }));

@@ -14,6 +14,7 @@ import HeadsetIcon from '@mui/icons-material/Headset'; // Huddle/Call icon
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'; // Details icon
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown'; // Dropdown arrow
 import StarIcon from '@mui/icons-material/Star';
+import MentionsBell from './MentionsBell';
 import StarredMessagesPanel from './StarredMessagesPanel';
 
 export default function TopBar() {
@@ -73,6 +74,7 @@ export default function TopBar() {
             {/* Action Icons */}
             <IconButton size="small"><HeadsetIcon /></IconButton>
             <IconButton size="small"><InfoOutlinedIcon /></IconButton> {/* Details Icon */}
+            <MentionsBell />
             <IconButton onClick={() => setStarredOpen(true)}>
               <StarIcon />
             </IconButton>

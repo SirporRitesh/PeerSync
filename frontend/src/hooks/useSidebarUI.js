@@ -1,8 +1,11 @@
 // src/hooks/useSidebarUI.js
 import { useState, useRef, useEffect } from 'react';
 import * as api from '../services/api';
+import { useChat } from '../contexts/ChatContext';
 
 export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorkspaces, selectWorkspace, selectChannel, logoutUser }) {
+  const { setWorkspaceDialog } = useChat();
+
   // Local UI states
   const [channelsOpen, setChannelsOpen] = useState(true);
   const [membersOpen, setMembersOpen] = useState(true);
@@ -110,6 +113,14 @@ export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorksp
   // Handlers for the Workspace Menu
   const handleWorkspaceMenuClick = (event) => setAnchorElWorkspace(event.currentTarget);
   const handleWorkspaceMenuClose = () => setAnchorElWorkspace(null);
+  const handleCreateWorkspaceClick = () => {
+    handleWorkspaceMenuClose();
+    setWorkspaceDialog('create');
+  };
+  const handleJoinWorkspaceClick = () => {
+    handleWorkspaceMenuClose();
+    setWorkspaceDialog('join');
+  };
   const handleWorkspaceSelect = (workspaceId) => {
     if (workspaceId !== selectedWorkspace?._id) {
       selectWorkspace(workspaceId);
@@ -175,6 +186,8 @@ export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorksp
     handleWorkspaceMenuClick,
     handleWorkspaceMenuClose,
     handleWorkspaceSelect,
+    handleCreateWorkspaceClick,
+    handleJoinWorkspaceClick,
     handleLeaveWorkspaceClick,
   };
 }

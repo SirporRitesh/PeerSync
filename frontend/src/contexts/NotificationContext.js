@@ -26,7 +26,7 @@ export const NotificationProvider = ({ children }) => {
     return (
         <NotificationContext.Provider value={{ showNotification }}>
             {children}
-            <Snackbar open={open} autoHideDuration={4000} onClose={handleClose} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+            <Snackbar open={open} autoHideDuration={4000} onClose={handleClose} anchorOrigin={{ vertical: 'top', horizontal: 'right' }} sx={{ mt: 5 }}>
                 <Alert onClose={handleClose} severity={severity} sx={{ width: '100%' }} variant="filled">
                     {message}
                 </Alert>
