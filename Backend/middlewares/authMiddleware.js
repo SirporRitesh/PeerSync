@@ -4,7 +4,6 @@ import User from '../models/User.js';
 
 export const verifyToken = async (req, res, next) => {
   try {
-    console.log('Authorization Header:', req.headers.authorization);
 
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) {
@@ -17,8 +16,6 @@ export const verifyToken = async (req, res, next) => {
       decoded = jwt.verify(token, process.env.JWT_SECRET, {
         clockTolerance: 10, // Allow a 10-second skew
       });
-      console.log('Decoded Token:', decoded);
-      console.log('Token Expiration Time:', new Date(decoded.exp * 1000)); // Log expiration time
     } catch (err) {
       if (err.name === 'TokenExpiredError') {
         console.error('Token has expired:', err.message);
@@ -35,7 +32,6 @@ export const verifyToken = async (req, res, next) => {
     }
 
     req.user = user;
-    console.log('Authenticated User:', user);
     next();
   } catch (err) {
     console.error('Error in verifyToken middleware:', err.message);

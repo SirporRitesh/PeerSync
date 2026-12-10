@@ -1,33 +1,31 @@
 // server.js (ESM-compliant)
+import env from './config/env.js'; // must stay first: loads .env and validates it
 import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
-import mongoose from 'mongoose';
-import dotenv from 'dotenv';
 import cors from 'cors';
 import jwt from 'jsonwebtoken'; // Import jwt for token verification
 import authRoutes from './routes/auth.js';
 import channelRoutes from './routes/channel.js';
 import messageRoutes from './routes/message.js';
-import workspaceRoutes from 'backend/routes/workspaceRoutes.js'; // Correct import
+import workspaceRoutes from './routes/workspaceRoutes.js';
 import starredMessagesRoutes from './routes/starredMessages.js';
 import connectDB from './config/db.js';
 import userActionsRoutes from './routes/userActions.js';
 
-dotenv.config();
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: 'http://localhost:3000',
+    origin: env.clientOrigins,
     methods: ['GET', 'POST'],
     credentials: true,
   },
 });
 
 // CORS middleware should be here, before anything else!
-app.use(cors({ origin: 'http://localhost:3000', credentials: true }));
+app.use(cors({ origin: env.clientOrigins, credentials: true }));
 
 // Then the rest:
 app.use(express.json());
@@ -43,11 +41,10 @@ app.use('/api/auth', authRoutes);
 app.use('/api/channels', channelRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/workspace', workspaceRoutes);
-app.use('/api/user', starredMessagesRoutes); // <-- Add this line
+app.use('/api/user', starredMessagesRoutes);
 app.use('/api/user', userActionsRoutes);
 
-// Connect to MongoDB
-connectDB();
+app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
 // --- Socket.IO Online Status ---
 const onlineUsers = new Map(); // userId -> { socketId, username }
@@ -59,7 +56,7 @@ io.use((socket, next) => {
     return next(new Error('Authentication error: Token not provided'));
   }
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, env.jwtSecret);
     socket.userId = decoded.userId; // Attach userId to socket object
     socket.username = decoded.username; // Attach username
     next();
@@ -89,8 +86,8 @@ io.on('connection', (socket) => {
   });
 });
 
-// Start the server
-const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+// Connect to MongoDB, then start the server
+await connectDB();
+server.listen(env.port, () => {
+  console.log(`🚀 API + Socket.IO running on http://localhost:${env.port}`);
 });

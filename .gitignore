@@ -1,6 +1,15 @@
-node_modules
-node_modules
-node_modules
-node_modules
-node_modules
-node_modules
+# dependencies
+node_modules/
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# build output
+frontend/build/
+
+# logs & OS
+npm-debug.log*
+*.log
+.DS_Store

@@ -1,26 +1,25 @@
 {
-  "name": "slack",
+  "name": "peersync",
   "version": "1.0.0",
   "private": true,
+  "description": "PeerSync \u2014 real-time team chat (Express, Socket.IO, MongoDB, React)",
   "workspaces": [
-    "frontend",
-    "backend"
+    "Backend",
+    "frontend"
   ],
-  "description": "",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev -w Backend\" \"npm start -w frontend\"",
+    "dev:api": "npm run dev -w Backend",
+    "dev:web": "npm start -w frontend",
+    "build": "npm run build -w frontend",
+    "start": "npm start -w Backend",
+    "check:db": "npm run check:db -w Backend"
   },
-  "keywords": [],
-  "author": "",
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
   "license": "ISC",
-  "dependencies": {
-    "axios": "^1.9.0",
-    "jwt-decode": "^4.0.0",
-    "sweetalert2": "^11.6.13"
-  },
-  "resolutions": {
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+  "overrides": {
+    "typescript": "^4.9.5"
   }
 }

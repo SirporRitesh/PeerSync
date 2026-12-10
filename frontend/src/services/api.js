@@ -1,11 +1,12 @@
 // src/services/api.js
 import axios from 'axios';
+import { API_BASE_URL } from '../config';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 
 // Create an Axios instance
 const apiClient = axios.create({
-  baseURL: 'http://localhost:5000/api', // Your backend API base URL
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },

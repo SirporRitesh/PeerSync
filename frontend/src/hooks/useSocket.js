@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import io from 'socket.io-client';
 import { useAuth } from '../contexts/AuthContext';
+import { SOCKET_URL } from '../config';
 
-const SOCKET_URL = 'http://localhost:5000';
 const socketOptions = {
     withCredentials: true,
     transports: ['websocket'],
