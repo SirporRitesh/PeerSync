@@ -12,4 +12,4 @@
   - M4: Rich messaging (Complete — commit `c3e9b5af3`; edit/delete, threads, reactions, @mentions, infinite scroll)
   - M5: UI/UX overhaul (Complete — commit `9db6658c1`; PeerSync branding and landing page, dark mode, collapsible sidebar and mobile drawer, logout, toasts, skeletons and empty states, fullName migration)
   - M6: Search, uploads and profiles (Complete — commit `b666052c3`; Ctrl+K message search, file/image attachments, profiles and avatars synced live)
-  - M7, Production: tests, Docker Compose, GitHub Actions CI, deploy (Atlas + Render + Vercel), README with screenshots.
+  - M7: CI, deployment config and polish (Complete — commit `b370dcd3b`; GitHub Actions CI, single-service Render Blueprint with Atlas (not yet deployed), demo seed with restorable sample files, README with screenshot; Docker Compose and Vercel left out)
