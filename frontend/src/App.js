@@ -12,7 +12,6 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ChatProvider } from './contexts/ChatContext';
 import { ProfileProvider } from './contexts/ProfileContext';
 import { UserPreferencesProvider } from './contexts/UserPreferencesContext';
-import ErrorBoundary from './components/ErrorBoundary';
 import { NotificationProvider } from './contexts/NotificationContext';
 
 // The landing page (and its animation library) loads only for signed-out visitors

@@ -1,0 +1,6 @@
+Interview demo notes
+
+1. Open two browser windows and sign in as Alex and Sam.
+2. Send a message and watch it arrive live, with typing and presence.
+3. Reply in a thread, add a reaction, and @mention someone.
+4. Search with Ctrl+K and drop a file onto the message box.

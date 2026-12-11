@@ -39,11 +39,11 @@ export const waitFor = async (label, check, timeout = 8000) => {
 let server;
 let serverLog = '';
 
-export const startServer = async () => {
+export const startServer = async (extraEnv = {}) => {
   let output = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: BACKEND_DIR,
-    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: '5099', CLIENT_URL: WEB_URL, UPLOAD_DIR },
+    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: '5099', CLIENT_URL: WEB_URL, UPLOAD_DIR, ...extraEnv },
   });
   const collect = (data) => {
     output += data;
@@ -63,6 +63,19 @@ export const stopServer = async () => {
   const exited = new Promise((resolve) => server.once('exit', resolve));
   server.kill();
   await exited;
+};
+
+// `npm run seed`, against the test database
+export const runSeed = async () => {
+  const seed = spawn(process.execPath, ['scripts/seed.js'], {
+    cwd: BACKEND_DIR,
+    env: { ...process.env, MONGO_URI, JWT_SECRET, UPLOAD_DIR },
+  });
+  let output = '';
+  seed.stdout.on('data', (data) => { output += data; });
+  seed.stderr.on('data', (data) => { output += data; });
+  const code = await new Promise((resolve) => seed.once('close', resolve));
+  if (code !== 0) throw new Error(`Seeding failed:\n${output}`);
 };
 
 // Unexpected (500) errors the server logged

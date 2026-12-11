@@ -1,0 +1,23 @@
+# Render Blueprint: one free web service. Express serves the API, Socket.IO and the built React app,
+# so there is no cross-origin setup. New > Blueprint in the Render dashboard, then enter MONGO_URI.
+services:
+  - type: web
+    name: peersync
+    runtime: node
+    plan: free
+    # --include=dev: Tailwind is a dev dependency and the build needs it
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_URI
+        sync: false # MongoDB Atlas connection string, entered in the dashboard
+      - key: JWT_SECRET
+        generateValue: true
+      # Creates the demo workspace on first start. Its password is public: see the README.
+      - key: SEED_DEMO
+        value: "true"
