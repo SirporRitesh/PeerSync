@@ -19,3 +19,12 @@ npm-debug.log*
 
 # local Claude/MCP tool config
 .mcp.json
+
+# kept on this machine, not published
+/CLAUDE.md
+/INTERVIEW_CONTEXT.md
+.claude/
+/docs/superpowers/
+/todo.txt
+/Backend/test-socket.html
+/frontend/README.md
