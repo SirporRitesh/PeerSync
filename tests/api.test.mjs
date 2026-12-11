@@ -1,5 +1,8 @@
 // tests/api.test.mjs — REST API and Socket.IO. Run with: npm test
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { buildFullName } from '../Backend/scripts/fullName.js';
 import { after, afterEach, before, test } from 'node:test';
 import {
@@ -15,15 +18,19 @@ import {
   post,
   reply,
   request,
+  runSeed,
   serverErrors,
   setUp,
   signToken,
   signup,
   sleep,
+  startServer,
+  stopServer,
   storedFiles,
   tearDown,
   unreadFor,
   upload,
+  UPLOAD_DIR,
   waitFor,
 } from './support/api.mjs';
 
@@ -652,4 +659,89 @@ test('profiles: name, status and avatar, announced live to teammates', async () 
 
   assert.equal((await request('GET', '/users/me', ann.token)).body.fullName, 'Ann Archer');
   assert.deepEqual(xenSocket.received('profileUpdated'), [], 'strangers are not told');
+});
+
+// --- M7: single-service hosting and demo data ---
+const restart = async (env) => {
+  await stopServer();
+  await startServer(env);
+};
+
+test('hosting: serves the web app with an SPA fallback, without swallowing API or file 404s', async () => {
+  const webDir = mkdtempSync(path.join(tmpdir(), 'peersync-web-'));
+  writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>spa-shell</title>');
+  writeFileSync(path.join(webDir, 'app.js'), 'window.ok = true;');
+  try {
+    await restart({ WEB_BUILD_DIR: webDir, CLIENT_URL: '', RENDER_EXTERNAL_URL: 'https://demo.example.com' });
+    for (const route of ['/', '/workspace', '/login']) {
+      const page = await fetch(`${API_URL}${route}`);
+      assert.equal(page.status, 200, route);
+      assert.match(await page.text(), /spa-shell/, route);
+    }
+    assert.match(await (await fetch(`${API_URL}/app.js`)).text(), /window\.ok/);
+    for (const route of ['/missing.js', '/uploads/none/none.png', '/api/nope', '/api']) {
+      assert.equal((await fetch(`${API_URL}${route}`)).status, 404, route);
+    }
+    const health = await fetch(`${API_URL}/api/health`, { headers: { Origin: 'https://demo.example.com' } });
+    assert.deepEqual(await health.json(), { status: 'ok' });
+    assert.equal(health.headers.get('access-control-allow-origin'), 'https://demo.example.com');
+    const stranger = await fetch(`${API_URL}/api/health`, { headers: { Origin: 'https://evil.example.com' } });
+    assert.equal(stranger.headers.get('access-control-allow-origin'), null);
+  } finally {
+    await restart();
+    rmSync(webDir, { recursive: true, force: true });
+  }
+});
+
+const DEMO = { email: 'alex@peersync.demo', password: 'peersync-demo' };
+
+// Every attachment the demo user can see, as [{ name, url }]
+const demoAttachments = async () => {
+  const { token } = await expectStatus(200, 'POST', '/auth/login', null, DEMO);
+  const [workspace] = await collection('workspaces').find({ name: 'PeerSync Demo' }).toArray();
+  const { channels } = await expectStatus(200, 'GET', `/workspace/${workspace._id}`, token);
+  const pages = await Promise.all(channels.map((c) => expectStatus(200, 'GET', `/messages/${c._id}`, token)));
+  return pages.flatMap((page) => page.messages.flatMap((m) => m.attachments));
+};
+
+const assertDownloadable = async (attachments) => {
+  for (const { url, name, size } of attachments) {
+    const response = await fetch(`${API_URL}${url}`);
+    assert.equal(response.status, 200, name);
+    assert.equal((await response.arrayBuffer()).byteLength, size, `${name} size`);
+  }
+};
+
+const demoCounts = () =>
+  Promise.all(['users', 'workspaces', 'channels', 'messages', 'mentions'].map((n) => collection(n).countDocuments()));
+
+test('demo: a taken demo username skips seeding without stopping the server', async () => {
+  const taken = { fullName: 'Real Alex', username: 'alex', email: 'real-alex@example.com', password: PASSWORD };
+  await expectStatus(201, 'POST', '/auth/signup', null, taken);
+  try {
+    await restart({ SEED_DEMO: 'true' });
+    await expectStatus(400, 'POST', '/auth/login', null, DEMO);
+  } finally {
+    await collection('users').deleteOne({ username: 'alex' });
+  }
+});
+
+test('demo: seeded once, and sample files come back after the disk is wiped', async () => {
+  await restart({ SEED_DEMO: 'true' });
+  const attachments = await demoAttachments();
+  assert.ok(attachments.length >= 3, 'the demo has sample attachments');
+  await assertDownloadable(attachments);
+  const counts = await demoCounts();
+
+  rmSync(UPLOAD_DIR, { recursive: true, force: true }); // what a Render spin-down does
+  await restart(); // restoring doesn't depend on SEED_DEMO
+  await assertDownloadable(attachments);
+
+  await restart({ SEED_DEMO: 'true' });
+  assert.deepEqual(await demoCounts(), counts, 'starting again adds nothing');
+
+  rmSync(UPLOAD_DIR, { recursive: true, force: true });
+  await runSeed();
+  assert.deepEqual(await demoCounts(), counts, 'npm run seed adds nothing either');
+  await assertDownloadable(attachments);
 });

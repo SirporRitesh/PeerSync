@@ -18,10 +18,14 @@ const env = {
   mongoUri: process.env.MONGO_URI,
   jwtSecret: process.env.JWT_SECRET,
   uploadDir: process.env.UPLOAD_DIR || fileURLToPath(new URL('../uploads', import.meta.url)),
-  // Comma-separated list of allowed frontend origins.
-  clientOrigins: (process.env.CLIENT_URL || 'http://localhost:3000')
+  // The built web app, served by this server when it exists (single-service hosting).
+  webDir: process.env.WEB_BUILD_DIR || fileURLToPath(new URL('../../frontend/build', import.meta.url)),
+  // Adds the demo workspace at startup (see utils/demo.js).
+  seedDemo: process.env.SEED_DEMO === 'true',
+  // Comma-separated list of allowed frontend origins. Render sets RENDER_EXTERNAL_URL itself.
+  clientOrigins: (process.env.CLIENT_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean),
 };
 

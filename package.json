@@ -14,6 +14,7 @@
     "build": "npm run build -w frontend",
     "start": "npm start -w Backend",
     "check:db": "npm run check:db -w Backend",
+    "seed": "npm run seed -w Backend",
     "test": "node --test tests/api.test.mjs",
     "test:e2e": "node --test tests/e2e.test.mjs"
   },
