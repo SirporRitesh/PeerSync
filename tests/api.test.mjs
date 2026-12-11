@@ -1,5 +1,6 @@
 // tests/api.test.mjs — REST API and Socket.IO. Run with: npm test
 import assert from 'node:assert/strict';
+import { buildFullName } from '../Backend/scripts/fullName.js';
 import { after, afterEach, before, test } from 'node:test';
 import {
   collection,
@@ -48,7 +49,13 @@ after(async () => {
 
 test('auth: rejects bad input and bad tokens', async () => {
   const ann = await signup('ann');
-  const details = { firstName: 'a', lastName: 'b', username: ann.username, email: ann.email, password: 'x' };
+  const details = { fullName: 'a b', username: ann.username, email: ann.email, password: 'x' };
+  const noName = await expectStatus(400, 'POST', '/auth/signup', null, {
+    username: 'nofull',
+    email: 'nofull@example.com',
+    password: 'x',
+  });
+  assert.equal(noName.message, 'Full name, username, email, and password are required.');
 
   await expectStatus(400, 'POST', '/auth/signup', null, details); // duplicate
   await expectStatus(400, 'POST', '/auth/signup', null, { ...details, password: { a: 1 } });
@@ -493,4 +500,13 @@ test('reactions: toggle per person, curated set only, synced live', async () => 
   assert.equal((await react(ann, '💩')).status, 400);
   assert.equal((await react(ann, { $ne: null })).status, 400);
   assert.equal((await react(xen, '👍')).status, 403);
+});
+
+test('migration: buildFullName joins and trims legacy names', () => {
+  assert.equal(buildFullName({ firstName: 'Ann', lastName: 'Lee' }), 'Ann Lee');
+  assert.equal(buildFullName({ firstName: 'Ann', lastName: '' }), 'Ann');
+  assert.equal(buildFullName({ fullName: 'Kept Name', firstName: 'X', lastName: 'Y' }), 'Kept Name');
+  assert.equal(buildFullName({ firstName: '  Ann ', lastName: ' Lee  ' }), 'Ann Lee');
+  assert.equal(buildFullName({ firstName: 'Mary  Ann', lastName: 'Lee' }), 'Mary Ann Lee');
+  assert.equal(buildFullName({ fullName: ' Kept   Name ' }), 'Kept Name');
 });

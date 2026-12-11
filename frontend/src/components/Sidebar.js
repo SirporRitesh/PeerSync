@@ -11,6 +11,7 @@ import DirectMessagesSection from './DirectMessagesSection'; // ✅ corrected
 import MembersSection from './MembersSection';              // ✅ corrected name
 import AddUserDialog from './AddUserDialog';
 import LeaveWorkspaceModal from './LeaveWorkspaceModal';
+import { useLayout } from './layout/AppShell';
 
 export default function Sidebar() {
   // Global context
@@ -31,6 +32,17 @@ export default function Sidebar() {
   } = useChat();
 
   const { user, logoutUser } = useAuth();
+  const { closeMobileNav } = useLayout();
+
+  // On a phone, picking a conversation also closes the drawer
+  const pickChannel = (id) => {
+    selectChannel(id);
+    closeMobileNav();
+  };
+  const pickMember = (...args) => {
+    closeMobileNav();
+    return openDirectMessage(...args);
+  };
 
   // Sidebar UI hook
   const sidebarUI = useSidebarUI({
@@ -45,18 +57,22 @@ export default function Sidebar() {
   return (
     <Box
       sx={{
-        width: 280,
-        position: 'fixed',
-        left: 0,
-        top: 0,
-        bottom: 0,
-        zIndex: 1200,
-        backgroundColor: 'primary.main',
-        color: 'text.slack',
+        width: '100%',
+        backgroundColor: 'sidebar.bg',
+        color: 'sidebar.text',
         display: 'flex',
         flexDirection: 'column',
-        height: '100vh',
-        borderRight: '1px solid rgba(255,255,255,0.08)',
+        height: '100%',
+        borderRight: '1px solid',
+        borderColor: 'sidebar.border',
+        '& .MuiListItemButton-root': {
+          borderRadius: '8px',
+          py: '2px',
+          px: 1,
+          color: 'sidebar.text',
+          '&:hover': { bgcolor: 'sidebar.hover' },
+          '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'sidebar.active', color: '#FFFFFF' },
+        },
       }}
     >
       {/* Workspace Switcher */}
@@ -78,7 +94,7 @@ export default function Sidebar() {
           channels={channels}
           isLoadingChannels={isLoadingChannels}
           selectedChannelId={selectedChannelId}
-          selectChannel={selectChannel}
+          selectChannel={pickChannel}
           unreadCounts={unreadCounts}
           {...sidebarUI}
         />
@@ -86,7 +102,7 @@ export default function Sidebar() {
           selectedWorkspace={selectedWorkspace}
           directMessages={directMessages}
           selectedChannelId={selectedChannelId}
-          selectChannel={selectChannel}
+          selectChannel={pickChannel}
           onlineUserIds={onlineUserIds}
           unreadCounts={unreadCounts}
           {...sidebarUI}
@@ -94,7 +110,7 @@ export default function Sidebar() {
         <MembersSection
           selectedWorkspace={selectedWorkspace}
           currentUserId={user?.id}
-          openDirectMessage={openDirectMessage}
+          openDirectMessage={pickMember}
           onlineUserIds={onlineUserIds}
           {...sidebarUI}
         />
@@ -109,6 +125,8 @@ export default function Sidebar() {
         value={sidebarUI.inviteUserIdentifier}
         onChange={(e) => sidebarUI.setInviteUserIdentifier(e.target.value)}
         workspaceName={selectedWorkspace?.name}
+        inviteCode={selectedWorkspace?.inviteCode}
+        onCopyInviteCode={sidebarUI.handleCopyToClipboard}
       />
 
       {sidebarUI.leaveModalOpen && (

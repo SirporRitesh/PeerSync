@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import PersonAddAlt1OutlinedIcon from '@mui/icons-material/PersonAddAlt1Outlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import MeetingRoomIcon from '@mui/icons-material/MeetingRoom';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
@@ -31,6 +32,7 @@ function WorkspaceSwitcher({
   handleCreateWorkspaceClick,
   handleLeaveWorkspaceClick,
   handleCopyToClipboard,
+  handleOpenAddUserDialog,
   handleLogout,
   user,
   unreadCounts,
@@ -142,6 +144,19 @@ function WorkspaceSwitcher({
           </ListItemIcon>
           Create Workspace
         </MenuItem>
+        {selectedWorkspace && (
+          <MenuItem
+            onClick={() => {
+              handleWorkspaceMenuClose();
+              handleOpenAddUserDialog();
+            }}
+          >
+            <ListItemIcon>
+              <PersonAddAlt1OutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            Invite people
+          </MenuItem>
+        )}
         {selectedWorkspace?.inviteCode && (
           <MenuItem
             onClick={() => {

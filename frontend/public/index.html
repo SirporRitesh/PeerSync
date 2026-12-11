@@ -25,6 +25,19 @@
       Learn how to configure a non-root public URL by running `npm run build`.
     -->
     <title>PeerSync</title>
+    <script>
+      // Paint the saved colour mode before React loads, so dark mode never flashes white.
+      // Signed-out visitors get the landing page, which is always light.
+      (function () {
+        try {
+          var m = localStorage.getItem('colorMode');
+          if (m !== 'light' && m !== 'dark') m = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          var signedIn = sessionStorage.getItem('token') || localStorage.getItem('token');
+          document.documentElement.dataset.colorMode = m;
+          document.documentElement.style.background = m === 'dark' && signedIn ? '#070D19' : '#FFFFFF';
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>

@@ -1,33 +1,30 @@
-//frontend/src/components/Topbar.js
-import React, { useState } from 'react';
-import {
-  AppBar,
-  Toolbar,
-  Typography,
-  Box,
-  Avatar,
-  IconButton,
-  AvatarGroup // Import AvatarGroup
-} from '@mui/material';
-import HeadsetIcon from '@mui/icons-material/Headset'; // Huddle/Call icon
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'; // Details icon
-import StarIcon from '@mui/icons-material/Star';
+//frontend/src/components/TopBar.js
+import React, { useMemo, useState } from 'react';
+import { AppBar, AvatarGroup, Box, IconButton, Toolbar, Tooltip, Typography } from '@mui/material';
+import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import { useChat } from '../contexts/ChatContext';
 import MentionsBell from './MentionsBell';
 import PresenceDot from './PresenceDot';
 import StarredMessagesPanel from './StarredMessagesPanel';
+import ThemeToggle from './ThemeToggle';
+import UserAvatar from './UserAvatar';
+import UserMenu from './UserMenu';
+import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
+import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
+import { useLayout } from './layout/AppShell';
+import { fonts } from '../theme/tokens';
 
 export default function TopBar() {
-  const { conversation, onlineUserIds } = useChat();
+  const { conversation, onlineUserIds, selectedWorkspace } = useChat();
   const [starredOpen, setStarredOpen] = useState(false);
+  const { isMobile, collapsed, toggleSidebar } = useLayout();
 
-  // Dummy participant data
-  const participants = [
-    { alt: 'Ritesh Sirpor', src: '/path/to/lisa.jpg' },
-    { alt: 'Arcadio Buendía', src: '/path/to/arcadio.jpg' },
-    { alt: 'Matt Brewer', src: '/path/to/matt.jpg' },
-    { alt: 'Extra User 1', src: '/path/to/extra1.jpg' },
-  ];
+  // Channels are open to the whole workspace, so a channel's people are the workspace's members.
+  // Direct messages show the other person instead.
+  const members = useMemo(() => {
+    if (!conversation || conversation.user) return [];
+    return (selectedWorkspace?.members || []).map((m) => m.userId).filter((u) => u?._id);
+  }, [conversation, selectedWorkspace]);
 
   return (
     <>
@@ -42,39 +39,56 @@ export default function TopBar() {
         }}
       >
         <Toolbar sx={{ justifyContent: 'space-between', minHeight: '50px !important' }}> {/* Adjust height */}
-          {/* Left Side: the open channel or person. Offset by the width of the fixed sidebar. */}
-          <Box data-testid="conversation-title" sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: '280px', minWidth: 0 }}>
-            {conversation?.user && <PresenceDot isOnline={onlineUserIds.has(conversation.user._id)} />}
-            {conversation && (
-              <Typography variant="h6" noWrap>
-                {conversation.user ? conversation.name : `# ${conversation.name}`}
-              </Typography>
+          {/* Left Side: sidebar toggle, then the open channel or person */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+            {isMobile ? (
+              <IconButton size="small" edge="start" onClick={toggleSidebar} aria-label="Open navigation" data-testid="mobile-menu-button">
+                <MenuRoundedIcon />
+              </IconButton>
+            ) : (
+              <Tooltip title={collapsed ? 'Show sidebar' : 'Hide sidebar'}>
+                <IconButton size="small" edge="start" onClick={toggleSidebar} aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'} data-testid="sidebar-toggle">
+                  <ViewSidebarOutlinedIcon fontSize="small" sx={{ transform: 'scaleX(-1)' }} />
+                </IconButton>
+              </Tooltip>
             )}
-            {conversation?.user && (
-              <Typography variant="body2" color="text.secondary" noWrap>
-                {conversation.user.firstName} {conversation.user.lastName}
-              </Typography>
-            )}
+            <Box data-testid="conversation-title" sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+              {conversation?.user && <PresenceDot isOnline={onlineUserIds.has(conversation.user._id)} />}
+              {conversation && (
+                <Typography variant="h6" noWrap>
+                  {conversation.user ? conversation.name : `# ${conversation.name}`}
+                </Typography>
+              )}
+              {conversation?.user && (
+                <Typography variant="body2" color="text.secondary" noWrap>
+                  {conversation.user.fullName}
+                </Typography>
+              )}
+            </Box>
           </Box>
 
           {/* Right Side: Participants and Actions */}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            {/* Avatar Group */}
-            <AvatarGroup max={4} sx={{ '& .MuiAvatar-root': { width: 28, height: 28, fontSize: '0.75rem', marginLeft: '-8px' } }}>
-              {participants.map((p, i) => (
-                <Avatar key={i} alt={p.alt} src={p.src}>{!p.src ? p.alt[0] : null}</Avatar>
-              ))}
-            </AvatarGroup>
-            {/* Participant Count */}
-             <Typography variant="body2" sx={{mr: 1}}>17</Typography>
-
-            {/* Action Icons */}
-            <IconButton size="small"><HeadsetIcon /></IconButton>
-            <IconButton size="small"><InfoOutlinedIcon /></IconButton> {/* Details Icon */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.25, sm: 1 }, flexShrink: 0 }}>
+            {members.length > 0 && (
+              <Tooltip title={`${members.length} member${members.length === 1 ? '' : 's'} can see this channel`}>
+                <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 0.75, mr: 1, px: 0.75, py: 0.25, borderRadius: 999, border: '1px solid', borderColor: 'divider' }}>
+                  <AvatarGroup max={3} sx={{ '& .MuiAvatar-root': { width: 22, height: 22, fontSize: '0.6rem', borderWidth: 1.5 } }}>
+                    {members.map((u) => <UserAvatar key={u._id} user={u} size={22} />)}
+                  </AvatarGroup>
+                  <Typography variant="body2" data-testid="member-count" sx={{ fontWeight: 600, fontFamily: fonts.mono }}>
+                    {members.length}
+                  </Typography>
+                </Box>
+              </Tooltip>
+            )}
+            <ThemeToggle />
             <MentionsBell />
-            <IconButton onClick={() => setStarredOpen(true)}>
-              <StarIcon />
-            </IconButton>
+            <Tooltip title="Starred messages">
+              <IconButton size="small" onClick={() => setStarredOpen(true)} aria-label="Starred messages">
+                <StarBorderRoundedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <UserMenu />
           </Box>
         </Toolbar>
       </AppBar>

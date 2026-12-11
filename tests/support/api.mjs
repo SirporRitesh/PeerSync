@@ -114,8 +114,7 @@ export const signup = async (name, workspaceName) => {
   const email = `${username}@example.com`;
   const { token, user, workspace } = expectOk(
     await request('POST', '/auth/signup', null, {
-      firstName: name,
-      lastName: 'Test',
+      fullName: `${name} Test`,
       username,
       email,
       password: PASSWORD,

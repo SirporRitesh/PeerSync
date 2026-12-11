@@ -1,101 +1,96 @@
-import React from 'react';
-import { Box, CssBaseline } from '@mui/material';
-import { ThemeProvider } from '@mui/material/styles';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import ChatWindow from './components/ChatWindow';
 import WorkspaceDialog from './components/WorkspaceDialog';
-import LoginPage from './pages/LoginPage';
-import SignupPage from './pages/SignupPage';
-import { theme } from './theme';
+import AppShell from './components/layout/AppShell';
+import PeerSyncLogo from './components/brand/PeerSyncLogo';
+import { ColorModeProvider } from './contexts/ColorModeContext';
+import ToastProvider from './components/feedback/ToastProvider';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ChatProvider } from './contexts/ChatContext';
 import { UserPreferencesProvider } from './contexts/UserPreferencesContext';
 import ErrorBoundary from './components/ErrorBoundary';
-import { NotificationProvider } from './contexts/NotificationContext'; // Import NotificationProvider
+import { NotificationProvider } from './contexts/NotificationContext';
+
+// The landing page (and its animation library) loads only for signed-out visitors
+const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
+
+// Shown while the session is checked or the landing page loads. Signed-out visitors are
+// heading for the always-light landing page, so it stays light for them in either mode.
+const hasSavedSession = () => Boolean(sessionStorage.getItem('token') || localStorage.getItem('token'));
+
+function Splash({ light = !hasSavedSession() }) {
+  return (
+    <div
+      role="status"
+      aria-label="Loading PeerSync"
+      style={{ display: 'grid', placeItems: 'center', height: '100dvh', ...(light && { background: '#FFFFFF' }) }}
+    >
+      <PeerSyncLogo size={40} />
+    </div>
+  );
+}
 
 // A layout component for the main application
 function MainAppLayout() {
   return (
-    <Box sx={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
-      <Sidebar />
-      <Box
-        sx={{
-          flexGrow: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          backgroundColor: 'background.default',
-        }}
-      >
-        <TopBar />
-        <ChatWindow />
-      </Box>
+    <AppShell sidebar={<Sidebar />}>
+      <TopBar />
+      <ChatWindow />
       <WorkspaceDialog />
-    </Box>
+    </AppShell>
   );
 }
 
 // Component to handle routing logic based on auth state
 function AppRoutes() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, onboarding } = useAuth();
 
-  if (isLoading) {
-    // Optional: Show a loading spinner/indicator
-    return <div>Loading...</div>;
-  }
+  if (isLoading) return <Splash />;
+
+  // Right after signing up, the landing page stays up for the workspace step
+  const showLanding = !isAuthenticated || onboarding;
+
+  const landing = (scrollTo) => (
+    <Suspense fallback={<Splash light />}>
+      <LandingPage scrollTo={scrollTo} />
+    </Suspense>
+  );
 
   return (
     <Routes>
-      {/* Public routes */}
-      <Route
-        path="/login"
-        element={!isAuthenticated ? <LoginPage /> : <Navigate to="/workspace" replace />}
-      />
-      <Route
-        path="/signup"
-        element={!isAuthenticated ? <SignupPage /> : <Navigate to="/workspace" replace />}
-      />
+      {/* Public: the landing page holds both login and signup */}
+      <Route path="/login" element={showLanding ? landing('login') : <Navigate to="/workspace" replace />} />
+      <Route path="/signup" element={showLanding ? landing('signup') : <Navigate to="/workspace" replace />} />
 
-      {/* Protected routes */}
-      <Route
-        path="/workspace"
-        element={
-          isAuthenticated ? <MainAppLayout /> : <Navigate to="/login" replace />
-        }
-      />
-      <Route
-        path="/"
-        element={
-          isAuthenticated ? <MainAppLayout /> : <Navigate to="/login" replace />
-        }
-      />
+      {/* The app for signed-in users, the landing page for everyone else */}
+      <Route path="/workspace" element={isAuthenticated ? <MainAppLayout /> : <Navigate to="/" replace />} />
+      <Route path="/" element={showLanding ? landing('login') : <MainAppLayout />} />
 
-      {/* Catch-all or 404 route */}
-      <Route
-        path="*"
-        element={<Navigate to={isAuthenticated ? '/' : '/login'} replace />}
-      />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
 function App() {
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
-      <BrowserRouter>
-        <AuthProvider>
-          <NotificationProvider> {/* Wrap ChatProvider or AppRoutes */}
-            <ChatProvider>
-              <UserPreferencesProvider>
-                <AppRoutes />
-              </UserPreferencesProvider>
-            </ChatProvider>
-          </NotificationProvider>
-        </AuthProvider>
-      </BrowserRouter>
-    </ThemeProvider>
+    <ColorModeProvider>
+      <ToastProvider>
+        <BrowserRouter>
+          <AuthProvider>
+            <NotificationProvider>
+              <ChatProvider>
+                <UserPreferencesProvider>
+                  <AppRoutes />
+                </UserPreferencesProvider>
+              </ChatProvider>
+            </NotificationProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </ToastProvider>
+    </ColorModeProvider>
   );
 }
 

@@ -5,8 +5,7 @@ import createWorkspace from '../utils/createWorkspace.js';
 import HttpError from '../utils/httpError.js';
 
 const userSchema = new mongoose.Schema({
-  firstName: { type: String, required: true, trim: true },
-  lastName: { type: String, required: true, trim: true },
+  fullName: { type: String, required: true, trim: true },
   username: { type: String, required: true, unique: true, trim: true, lowercase: true },
   email: { type: String, required: true, unique: true, trim: true, lowercase: true },
   password: { type: String, required: true },
@@ -22,12 +21,12 @@ const userSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 userSchema.statics.signup = async function (userData) {
-  const { firstName, lastName, username, email, password, workspaceName } = userData;
+  const { fullName, username, email, password, workspaceName } = userData;
 
   // Validate core user fields
-  const required = [firstName, lastName, username, email, password];
+  const required = [fullName, username, email, password];
   if (required.some((value) => !value || typeof value !== 'string')) {
-    throw new HttpError(400, 'First name, last name, username, email, and password are required.');
+    throw new HttpError(400, 'Full name, username, email, and password are required.');
   }
   if (workspaceName && typeof workspaceName !== 'string') {
     throw new HttpError(400, 'Workspace name must be text.');
@@ -47,8 +46,7 @@ userSchema.statics.signup = async function (userData) {
   const hashedPassword = await bcrypt.hash(password, salt);
 
   const newUser = new this({
-    firstName,
-    lastName,
+    fullName,
     username,
     email,
     password: hashedPassword,
@@ -61,7 +59,7 @@ userSchema.statics.signup = async function (userData) {
   if (workspaceName) {
     workspace = await createWorkspace({
       name: workspaceName,
-      description: `${firstName}'s initial workspace`,
+      description: `${fullName}'s initial workspace`,
       userId: savedUser._id,
     });
   }
@@ -78,8 +76,7 @@ userSchema.statics.signup = async function (userData) {
     user: {
       id: savedUser._id,
       username: savedUser.username,
-      firstName: savedUser.firstName,
-      lastName: savedUser.lastName,
+      fullName: savedUser.fullName,
       email: savedUser.email
     },
     workspace: workspace ? {
@@ -117,8 +114,7 @@ userSchema.statics.login = async function (email, password) {
     user: {
       id: user._id,
       username: user.username,
-      firstName: user.firstName,
-      lastName: user.lastName,
+      fullName: user.fullName,
       email: user.email
     }
   };

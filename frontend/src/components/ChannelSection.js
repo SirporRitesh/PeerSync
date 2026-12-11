@@ -6,8 +6,6 @@ import {
   ListItemText,
   IconButton,
   Collapse,
-  CircularProgress,
-  Box,
   List,
   ListItem,
   Input,
@@ -18,6 +16,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import AddIcon from '@mui/icons-material/Add';
 import TagIcon from '@mui/icons-material/Tag';
 import { useSidebarUI } from '../hooks/useSidebarUI'; // <-- Import the custom hook
+import SidebarSkeleton from './feedback/SidebarSkeleton';
 
 function ChannelSection({
   selectedWorkspace,
@@ -70,7 +69,7 @@ function ChannelSection({
           primaryTypographyProps={{
             variant: 'caption',
             fontWeight: 'bold',
-            color: 'text.slackHeader',
+            color: 'sidebar.textMuted',
             textTransform: 'uppercase',
           }}
         />
@@ -78,7 +77,7 @@ function ChannelSection({
           size="small"
           onClick={handleToggleAddChannelInput}
           sx={{
-            color: 'text.slackHeader',
+            color: 'sidebar.textMuted',
             '&:hover': { bgcolor: 'rgba(255,255,255,0.1)' },
           }}
         >
@@ -87,9 +86,7 @@ function ChannelSection({
       </ListItemButton>
       <Collapse in={channelsOpen} timeout="auto" unmountOnExit>
         {isLoadingChannels ? (
-          <Box sx={{ display: 'flex', justifyContent: 'center', p: 1 }}>
-            <CircularProgress size={20} color="inherit" />
-          </Box>
+          <SidebarSkeleton rows={4} />
         ) : (
           <List component="div" disablePadding dense>
             {channels.length === 0 && (
@@ -136,7 +133,7 @@ function ChannelSection({
                   onBlur={() => {
                     if (!newChannelName.trim()) setShowAddChannelInput(false);
                   }}
-                  sx={{ color: 'text.slack', fontSize: '0.9rem' }}
+                  sx={{ color: 'sidebar.text', fontSize: '0.9rem' }}
                 />
               </ListItem>
             )}

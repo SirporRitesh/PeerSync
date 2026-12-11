@@ -13,3 +13,6 @@ frontend/build/
 npm-debug.log*
 *.log
 .DS_Store
+
+# local Claude/MCP tool config
+.mcp.json

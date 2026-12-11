@@ -7,7 +7,7 @@ import { useChat } from '../../contexts/ChatContext';
 import * as api from '../../services/api';
 import Composer from './Composer';
 import MessageItem from './MessageItem';
-import { hairline, muted } from './tokens';
+import { floatingShadow, hairline, muted } from './tokens';
 
 const addUnique = (list, message) => (list.some((m) => m._id === message._id) ? list : [...list, message]);
 const replace = (list, message) => list.map((m) => (m._id === message._id ? message : m));
@@ -121,7 +121,7 @@ export default function ThreadPanel({ container, members, conversationLabel }) {
           flexDirection: 'column',
           bgcolor: 'background.paper',
           borderLeft: `1px solid ${hairline}`,
-          boxShadow: '-16px 0 32px -24px rgba(29, 28, 29, 0.45)',
+          boxShadow: floatingShadow,
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.25, borderBottom: `1px solid ${hairline}` }}>

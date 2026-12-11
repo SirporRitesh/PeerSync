@@ -10,6 +10,8 @@ import { useNotifier } from '../contexts/NotificationContext';
 import PinnedMessagesBar from './PinnedMessagesBar';
 import PinLimitModal from './PinLimitModal';
 import NoWorkspace from './NoWorkspace';
+import EmptyState from './feedback/EmptyState';
+import MessageListSkeleton from './feedback/MessageListSkeleton';
 import TypingIndicator from './TypingIndicator';
 import Composer from './messages/Composer';
 import MessageItem from './messages/MessageItem';
@@ -61,7 +63,7 @@ export default function ChatWindow() {
       (selectedWorkspace?.members || [])
         .map((m) => m.userId)
         .filter((u) => u?._id && u.username)
-        .map((u) => ({ _id: u._id, username: u.username, fullName: [u.firstName, u.lastName].filter(Boolean).join(' ') })),
+        .map((u) => ({ _id: u._id, username: u.username, fullName: u.fullName || '' })),
     [selectedWorkspace]
   );
   const usernames = useMemo(() => workspaceMembers.map((m) => m.username), [workspaceMembers]);
@@ -247,11 +249,9 @@ export default function ChatWindow() {
       <Box
         ref={rootRef}
         sx={{
-          position: 'absolute',
-          left: 280,
-          top: 50,
-          width: 'calc(100% - 280px)',
-          height: 'calc(100vh - 50px)',
+          position: 'relative',
+          flex: '1 1 0',
+          minHeight: 0,
           bgcolor: 'background.paper',
           display: 'flex',
           flexDirection: 'column',
@@ -276,7 +276,7 @@ export default function ChatWindow() {
                 gap: 1,
                 px: 1.5,
                 py: 0.5,
-                bgcolor: '#fff',
+                bgcolor: 'background.paper',
                 border: `1px solid ${hairline}`,
                 borderRadius: '999px',
                 boxShadow: floatingShadow,
@@ -294,11 +294,7 @@ export default function ChatWindow() {
             data-testid="message-list"
             sx={{ height: '100%', overflowY: 'auto', px: 2.5, pt: 3, pb: 1, overflowAnchor: 'none' }}
           >
-            {isLoadingMessages && (
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <CircularProgress />
-              </Box>
-            )}
+            {isLoadingMessages && <MessageListSkeleton rows={6} />}
 
             {chatError && !isLoadingMessages && (
               <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 2 }}>
@@ -309,13 +305,17 @@ export default function ChatWindow() {
             {hasNoWorkspace && <NoWorkspace />}
 
             {!hasNoWorkspace && !isLoadingMessages && !chatError && messages.length === 0 && (
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <Typography color="text.secondary">
-                  {isDirect
-                    ? `This is the start of your conversation with ${conversation.name}. Say hi!`
-                    : 'No messages yet. Start the conversation!'}
-                </Typography>
-              </Box>
+              conversation && (isDirect ? (
+                <EmptyState
+                  title={`Start a conversation with ${conversation.user?.fullName || conversation.name}`}
+                  body="Direct messages are private to the two of you."
+                />
+              ) : (
+                <EmptyState
+                  title={`This is the very beginning of #${conversation.name}`}
+                  body="Say hi — messages show up here instantly."
+                />
+              ))
             )}
 
             {!isLoadingMessages && !chatError && messages.length > 0 && (

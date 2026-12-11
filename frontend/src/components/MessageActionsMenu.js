@@ -8,6 +8,7 @@ import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { floatingShadow, hairline } from './messages/tokens';
 
 export default function MessageActionsMenu({
   anchorEl,
@@ -37,8 +38,8 @@ export default function MessageActionsMenu({
         sx: {
           minWidth: 200,
           borderRadius: '8px',
-          border: '1px solid #e6e3ea',
-          boxShadow: '0 1px 2px rgba(29, 28, 29, 0.08), 0 6px 16px -6px rgba(29, 28, 29, 0.22)',
+          border: `1px solid ${hairline}`,
+          boxShadow: floatingShadow,
           mt: 0.5,
           '& .MuiMenuItem-root': { fontSize: '0.88rem', py: 0.75 },
         },

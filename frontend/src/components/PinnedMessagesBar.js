@@ -18,7 +18,8 @@ export default function PinnedMessagesBar() {
     <Collapse in={visiblePins.length > 0}>
       <Box sx={{
         bgcolor: 'background.paper',
-        borderBottom: '1px solid #eee',
+        borderBottom: '1px solid',
+        borderColor: 'divider',
         px: 2, py: 1, display: 'flex', gap: 2, alignItems: 'center', position: 'sticky', top: 0, zIndex: 2
       }}>
         {visiblePins.map((pin) => (

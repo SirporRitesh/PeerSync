@@ -1,7 +1,7 @@
 // components/messages/MessageItem.js — one message: text, reactions, thread summary, inline editing,
 // and the toolbar that appears on hover or keyboard focus.
 import React, { useState } from 'react';
-import { Avatar, Box, Button, ButtonBase, IconButton, InputBase, Tooltip, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, IconButton, InputBase, Tooltip, Typography } from '@mui/material';
 import AddReactionOutlinedIcon from '@mui/icons-material/AddReactionOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -13,7 +13,8 @@ import EmojiPicker from './EmojiPicker';
 import MessageText from './MessageText';
 import ReactionPills from './ReactionPills';
 import { useMessageActions } from './MessageActionsContext';
-import { accent, accentTint, floatingShadow, hairline, highlight, muted, reducedMotion, rowHover } from './tokens';
+import { accent, accentTint, floatingShadow, hairline, highlight, muted, reducedMotion, rowHover, surface } from './tokens';
+import UserAvatar from '../UserAvatar';
 
 const formatTime = (timestamp) =>
   timestamp ? new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
@@ -61,12 +62,10 @@ function ThreadSummary({ message, onOpen }) {
         justifyContent: 'flex-start',
         textAlign: 'left',
         '& .thread-chevron': { opacity: 0 },
-        '&:hover, &.Mui-focusVisible': { bgcolor: '#fff', borderColor: hairline, '& .thread-chevron': { opacity: 1 } },
+        '&:hover, &.Mui-focusVisible': { bgcolor: surface, borderColor: hairline, '& .thread-chevron': { opacity: 1 } },
       }}
     >
-      <Avatar sx={{ width: 20, height: 20, fontSize: '0.65rem', bgcolor: accent }}>
-        {latestReply?.sender?.username?.[0]?.toUpperCase()}
-      </Avatar>
+      <UserAvatar user={latestReply?.sender} size={20} />
       <Typography component="span" sx={{ fontSize: '0.8rem', fontWeight: 700, color: accent, whiteSpace: 'nowrap' }}>
         {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
       </Typography>
@@ -164,9 +163,7 @@ export default function MessageItem({ message, variant = 'channel', highlighted 
         '&:hover .message-toolbar, &:focus-within .message-toolbar': { opacity: 1, transform: 'none', pointerEvents: 'auto' },
       }}
     >
-      <Avatar sx={{ width: 36, height: 36, mt: 0.25, bgcolor: isDeleted ? '#d9d5de' : undefined }}>
-        {message.sender?.username?.[0]?.toUpperCase() || '?'}
-      </Avatar>
+      <UserAvatar user={message.sender} size={36} sx={{ mt: 0.25, borderRadius: '10px', ...(isDeleted && { bgcolor: hairline }) }} />
 
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.75 }}>
@@ -199,7 +196,7 @@ export default function MessageItem({ message, variant = 'channel', highlighted 
                   saveEdit();
                 }
               }}
-              sx={{ px: 1.25, py: 0.75, bgcolor: '#fff', border: `1px solid ${accent}`, borderRadius: '8px', fontSize: '0.9rem' }}
+              sx={{ px: 1.25, py: 0.75, bgcolor: surface, border: `1px solid ${accent}`, borderRadius: '8px', fontSize: '0.9rem' }}
             />
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.75 }}>
               <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
@@ -249,7 +246,7 @@ export default function MessageItem({ message, variant = 'channel', highlighted 
             display: 'flex',
             gap: 0.25,
             p: 0.25,
-            bgcolor: '#fff',
+            bgcolor: surface,
             border: `1px solid ${hairline}`,
             borderRadius: '8px',
             boxShadow: floatingShadow,
