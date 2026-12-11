@@ -1,5 +1,8 @@
 // tests/e2e.test.mjs — the real UI in Chrome, with several users and tabs. Run with: npm run test:e2e
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
 import {
   collection,
@@ -9,7 +12,9 @@ import {
   objectId,
   openDirect,
   PASSWORD,
+  PNG,
   post,
+  reply,
   setUp,
   signToken,
   signup,
@@ -675,3 +680,150 @@ test('landing redirects signed-in users', async () => {
     assert.equal(await tab.page.$('[data-testid=landing-hero]'), null, `${path} must not show the landing page`);
   }
 });
+
+// --- M6: search, uploads, profiles ---
+
+const fixtures = mkdtempSync(path.join(tmpdir(), 'peersync-fixtures-'));
+const fixture = (name, content) => {
+  const file = path.join(fixtures, name);
+  writeFileSync(file, content);
+  return file;
+};
+after(() => rmSync(fixtures, { recursive: true, force: true }));
+
+const pressSearchShortcut = async (tab) => {
+  await tab.page.bringToFront();
+  await tab.page.keyboard.down('Control');
+  await tab.page.keyboard.press('k');
+  await tab.page.keyboard.up('Control');
+};
+
+const searchResults = (tab) =>
+  tab.page.$$eval('[data-testid=search-result]', (els) =>
+    els.map((el) => ({ text: el.innerText, marked: [...el.querySelectorAll('mark')].map((m) => m.innerText) })));
+
+test('Ctrl+K searches the workspace and jumps to old messages and thread replies', async () => {
+  const { ann, joe, general, dev } = await createTeam();
+  await post(ann, general, 'the Pineapple protocol');
+  for (let i = 0; i < 40; i += 1) await post(ann, general, `filler ${i}`);
+  const parent = await post(ann, dev, 'standup notes');
+  await reply(joe, dev, parent._id, 'pineapple is blocked');
+  const tab = await signIn(ann);
+  await tab.waitForMessage('filler 39');
+
+  await pressSearchShortcut(tab);
+  await tab.waitForElement('[data-testid=search-dialog] input');
+  await tab.page.keyboard.type('pineapple');
+  await waitFor('two results', async () => (await searchResults(tab)).length === 2);
+  const [threadHit, oldHit] = await searchResults(tab);
+  assert.ok(threadHit.text.includes('#dev') && threadHit.text.includes(joe.username) && threadHit.text.includes('thread'));
+  assert.deepEqual(threadHit.marked, ['pineapple']);
+  assert.ok(oldHit.text.includes('#general') && oldHit.text.includes(ann.username));
+  assert.deepEqual(oldHit.marked, ['Pineapple']);
+
+  // Beyond the first page of history: older pages load until it is found
+  await tab.page.evaluate(() => document.querySelectorAll('[data-testid=search-result]')[1].click());
+  await waitFor('the old message, highlighted', () => tab.isHighlighted('the Pineapple protocol'));
+
+  // The keyboard works too, and a reply opens its thread
+  await pressSearchShortcut(tab);
+  await tab.waitForElement('[data-testid=search-dialog] input');
+  await tab.page.keyboard.type('blocked');
+  await waitFor('one result', async () => (await searchResults(tab)).length === 1);
+  await tab.page.keyboard.press('Enter');
+  await waitFor('the thread', async () => (await tab.threadMessages()).includes('pineapple is blocked'));
+  assert.equal(await tab.title(), '# dev');
+});
+
+const imageLoaded = (tab, selector) =>
+  tab.page.$eval(selector, (img) => img.complete && img.naturalWidth > 0).catch(() => false);
+const fileCards = (tab, scope = '[data-testid=message-list]') =>
+  tab.page.$$eval(`${scope} [data-testid=attachment-file]`, (els) => els.map((el) => el.innerText.split('\n')[0]));
+const pending = (tab) => tab.page.$$eval('[data-testid=pending-attachment]', (els) => els.length);
+
+test('files can be attached, pasted or dropped, and show up for everyone', async () => {
+  const { ann, joe } = await createTeam();
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  const composerInput = '[data-testid=composer-file-input]';
+
+  await annTab.chooseFiles(composerInput, fixture('shot.png', PNG), fixture('spec.pdf', '%PDF-1.4 demo'));
+  await waitFor('two chips', async () => (await pending(annTab)) === 2);
+  await annTab.type('two files');
+  await annTab.page.keyboard.press('Enter');
+  await joeTab.waitForMessage('two files');
+  await waitFor('the image preview', () => imageLoaded(joeTab, '[data-testid=attachment-image] img'));
+  assert.deepEqual(await fileCards(joeTab), ['spec.pdf']);
+  assert.match(
+    await joeTab.page.$eval('a[data-testid=attachment-file]', (a) => a.href),
+    /\/uploads\/.+\/spec\.pdf$/
+  );
+  assert.equal(await pending(annTab), 0);
+
+  await joeTab.page.evaluate(() => document.querySelector('[data-testid=attachment-image]').click());
+  await waitFor('the lightbox', () => imageLoaded(joeTab, '[data-testid=lightbox] img'));
+  await joeTab.page.keyboard.press('Escape');
+  await waitFor('it to close', async () => !(await joeTab.page.$('[data-testid=lightbox]')));
+
+  // Pasting and dropping, with files only
+  await annTab.giveFile('paste', 'pasted.txt', 'text/plain', 'from the clipboard');
+  await annTab.giveFile('drop', 'dropped.zip', 'application/zip', 'PK demo');
+  await waitFor('two chips', async () => (await pending(annTab)) === 2);
+  await annTab.page.click('[data-testid=send-button]');
+  await waitFor('all three cards', async () => (await fileCards(joeTab)).join() === 'spec.pdf,pasted.txt,dropped.zip');
+
+  // An unsupported type is refused before it is sent
+  await annTab.chooseFiles(composerInput, fixture('virus.exe', 'MZ'));
+  await annTab.waitForText('virus.exe');
+  assert.equal(await pending(annTab), 0);
+
+  // In a thread
+  await annTab.messageButton('two files', 'Reply in thread');
+  await annTab.waitForElement('[data-testid=thread-panel] textarea:not([disabled])');
+  await annTab.chooseFiles('[data-testid=thread-panel] [data-testid=composer-file-input]', fixture('reply.txt', 'hi'));
+  await waitFor('the chip', async () => (await pending(annTab)) === 1);
+  await annTab.page.click('[data-testid=thread-panel] [data-testid=send-button]');
+  await waitFor('the reply card', async () =>
+    (await fileCards(annTab, '[data-testid=thread-panel]')).includes('reply.txt'));
+});
+
+test('profile changes and avatars update live for teammates', async () => {
+  const { ann, joe, general } = await createTeam();
+  await post(ann, general, 'look at me');
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  await joeTab.waitForMessage('look at me');
+  const avatarIn = (scope) =>
+    joeTab.page.$eval(`${scope} [data-user="${ann.id}"]`, (el) => ({
+      avatar: el.dataset.avatar,
+      loaded: Boolean(el.querySelector('img')?.naturalWidth),
+    })).catch(() => ({}));
+  const places = ['[data-testid=message-list]', '[data-testid=members]', 'header'];
+  const everywhere = (check) => async () => (await Promise.all(places.map(avatarIn))).every(check);
+
+  const openProfile = async () => {
+    await annTab.page.bringToFront();
+    await annTab.page.click('[data-testid=user-menu-button]');
+    await annTab.click('Profile');
+    await annTab.waitForElement('[data-testid=profile-dialog]');
+  };
+
+  await openProfile();
+  await annTab.fill('[data-testid=profile-dialog] input[name=fullName]', 'Ann Archer');
+  await annTab.fill('[data-testid=profile-dialog] textarea[name=status]', 'Shipping M6');
+  await annTab.page.click('[data-testid=avatar-preset-rocket]');
+  await annTab.click('Save profile');
+  await waitFor('the preset everywhere', everywhere((a) => a.avatar === 'preset:rocket'));
+  await joeTab.click(ann.username, 'members'); // opens the DM
+  await joeTab.waitForText('Ann Archer');
+  await joeTab.waitForText('Shipping M6');
+  await joeTab.click('general');
+
+  await openProfile();
+  await annTab.chooseFiles('[data-testid=avatar-file-input]', fixture('me.png', PNG));
+  await annTab.waitForElement('[data-testid=avatar-cropper]');
+  await annTab.click('Save profile');
+  await waitFor('the picture everywhere', everywhere((a) => a.avatar?.startsWith('/uploads/') && a.loaded));
+  await annTab.reload();
+  await waitFor('ann\'s own picture after reload', () =>
+    imageLoaded(annTab, '[data-testid=user-menu-button] img'));
+});
+

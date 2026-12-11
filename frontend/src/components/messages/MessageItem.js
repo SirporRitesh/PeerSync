@@ -15,6 +15,8 @@ import ReactionPills from './ReactionPills';
 import { useMessageActions } from './MessageActionsContext';
 import { accent, accentTint, floatingShadow, hairline, highlight, muted, reducedMotion, rowHover, surface } from './tokens';
 import UserAvatar from '../UserAvatar';
+import Attachments from './Attachments';
+import { previewOf } from '../../utils/files';
 
 const formatTime = (timestamp) =>
   timestamp ? new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
@@ -116,7 +118,7 @@ export default function MessageItem({ message, variant = 'channel', highlighted 
 
   const saveEdit = async () => {
     const content = draft.trim();
-    if (!content || content === message.content) {
+    if ((!content && !message.attachments?.length) || content === message.content) {
       setEditing(false);
       return;
     }
@@ -218,8 +220,12 @@ export default function MessageItem({ message, variant = 'channel', highlighted 
             </Box>
           </Box>
         ) : (
-          <MessageText message={message} usernames={actions.usernames} currentUsername={actions.currentUsername} />
+          (message.content || message.editedAt) && (
+            <MessageText message={message} usernames={actions.usernames} currentUsername={actions.currentUsername} />
+          )
         )}
+
+        <Attachments attachments={message.attachments} />
 
         <ReactionPills
           reactions={message.reactions}
@@ -310,7 +316,7 @@ export default function MessageItem({ message, variant = 'channel', highlighted 
           onDelete={remove}
           onCopy={() => {
             setMenuAnchor(null);
-            actions.copy(message.content);
+            actions.copy(previewOf(message));
           }}
         />
       )}

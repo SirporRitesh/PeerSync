@@ -1,6 +1,6 @@
 //frontend/src/components/TopBar.js
-import React, { useMemo, useState } from 'react';
-import { AppBar, AvatarGroup, Box, IconButton, Toolbar, Tooltip, Typography } from '@mui/material';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AppBar, AvatarGroup, Box, ButtonBase, IconButton, Toolbar, Tooltip, Typography } from '@mui/material';
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import { useChat } from '../contexts/ChatContext';
 import MentionsBell from './MentionsBell';
@@ -9,6 +9,9 @@ import StarredMessagesPanel from './StarredMessagesPanel';
 import ThemeToggle from './ThemeToggle';
 import UserAvatar from './UserAvatar';
 import UserMenu from './UserMenu';
+import SearchDialog from './search/SearchDialog';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import { useProfile } from '../contexts/ProfileContext';
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import { useLayout } from './layout/AppShell';
@@ -18,6 +21,21 @@ export default function TopBar() {
   const { conversation, onlineUserIds, selectedWorkspace } = useChat();
   const [starredOpen, setStarredOpen] = useState(false);
   const { isMobile, collapsed, toggleSidebar } = useLayout();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const person = useProfile(conversation?.user);
+  const canSearch = Boolean(selectedWorkspace);
+
+  useEffect(() => {
+    if (!canSearch) return undefined;
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); // the browser would focus its own search box
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canSearch]);
 
   // Channels are open to the whole workspace, so a channel's people are the workspace's members.
   // Direct messages show the other person instead.
@@ -59,9 +77,10 @@ export default function TopBar() {
                   {conversation.user ? conversation.name : `# ${conversation.name}`}
                 </Typography>
               )}
-              {conversation?.user && (
+              {person && (
                 <Typography variant="body2" color="text.secondary" noWrap>
-                  {conversation.user.fullName}
+                  {person.fullName}
+                  {person.status && ` · ${person.status}`}
                 </Typography>
               )}
             </Box>
@@ -81,6 +100,18 @@ export default function TopBar() {
                 </Box>
               </Tooltip>
             )}
+            {canSearch && (
+              <ButtonBase
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search messages"
+                data-testid="search-button"
+                sx={{ gap: 0.75, px: { xs: 0.75, lg: 1.25 }, py: 0.5, borderRadius: '8px', border: '1px solid', borderColor: 'divider', color: 'text.secondary', width: { lg: 220 }, justifyContent: 'flex-start' }}
+              >
+                <SearchRoundedIcon sx={{ fontSize: 18 }} />
+                <Typography variant="body2" sx={{ flexGrow: 1, textAlign: 'left', display: { xs: 'none', lg: 'block' } }}>Search…</Typography>
+                <Typography variant="caption" sx={{ fontFamily: fonts.mono, display: { xs: 'none', lg: 'block' } }}>Ctrl K</Typography>
+              </ButtonBase>
+            )}
             <ThemeToggle />
             <MentionsBell />
             <Tooltip title="Starred messages">
@@ -92,6 +123,7 @@ export default function TopBar() {
           </Box>
         </Toolbar>
       </AppBar>
+      {searchOpen && <SearchDialog onClose={() => setSearchOpen(false)} />}
       <StarredMessagesPanel open={starredOpen} onClose={() => setStarredOpen(false)} />
     </>
   );

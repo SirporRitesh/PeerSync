@@ -10,7 +10,7 @@ import {
 } from '@mui/material';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import PresenceDot from './PresenceDot';
+import PresenceAvatar from './PresenceAvatar';
 
 function MembersSection({
   selectedWorkspace,
@@ -47,18 +47,16 @@ function MembersSection({
           <List component="div" disablePadding dense>
             {selectedWorkspace.members.map((member) => {
               if (!member.userId || !member.userId._id) return null;
-              const { _id, username, email } = member.userId;
+              const { _id, username, email, status } = member.userId;
               const isMe = _id === currentUserId;
               return (
                 <ListItemButton
                   key={_id}
                   onClick={isMe ? undefined : () => openDirectMessage(_id)}
-                  title={isMe ? undefined : `Message ${username}`}
+                  title={isMe ? undefined : `Message ${username}${status ? ` — ${status}` : ''}`}
                   sx={{ pl: 3, cursor: isMe ? 'default' : 'pointer' }}
                 >
-                  <ListItemIcon>
-                    <PresenceDot isOnline={onlineUserIds.has(_id)} />
-                  </ListItemIcon>
+                  <PresenceAvatar user={member.userId} isOnline={onlineUserIds.has(_id)} />
                   <ListItemText
                     primary={`${username || email || 'Unknown'}${isMe ? ' (you)' : ''}`}
                     primaryTypographyProps={{ variant: 'body2', noWrap: true }}

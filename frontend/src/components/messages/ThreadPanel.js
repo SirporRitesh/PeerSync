@@ -7,6 +7,8 @@ import { useChat } from '../../contexts/ChatContext';
 import * as api from '../../services/api';
 import Composer from './Composer';
 import MessageItem from './MessageItem';
+import DropZone from './DropZone';
+import { useAttachments } from '../../hooks/useAttachments';
 import { floatingShadow, hairline, muted } from './tokens';
 
 const addUnique = (list, message) => (list.some((m) => m._id === message._id) ? list : [...list, message]);
@@ -20,6 +22,7 @@ export default function ThreadPanel({ container, members, conversationLabel }) {
   const [sendError, setSendError] = useState(null);
   const listRef = useRef(null);
   const shownId = useRef(null);
+  const attachments = useAttachments(threadParentId);
 
   // Load the thread when it opens, and again after reconnecting
   useEffect(() => {
@@ -82,7 +85,7 @@ export default function ThreadPanel({ container, members, conversationLabel }) {
   useEffect(() => {
     if (!threadParentId) return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.MuiPopover-root, .MuiMenu-root')) closeThread();
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.MuiPopover-root, .MuiMenu-root, .MuiDialog-root')) closeThread();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -90,15 +93,18 @@ export default function ThreadPanel({ container, members, conversationLabel }) {
 
   const sendReply = async () => {
     const content = draft.trim();
-    if (!content || !thread) return;
+    const { files } = attachments;
+    if ((!content && !files.length) || !thread) return;
+    attachments.clear();
     setDraft('');
     setSendError(null);
     try {
-      const { message } = await api.postMessage(selectedChannelId, content, thread.parent._id);
+      const { message } = await api.postMessage(selectedChannelId, content, thread.parent._id, files);
       applyReply(message);
     } catch (err) {
       setSendError(err.response?.data?.message || 'Could not send your reply.');
-      setDraft((current) => (current ? `${content}\n${current}` : content));
+      setDraft((current) => (current && content ? `${content}\n${current}` : current || content));
+      attachments.restore(files);
     }
   };
 
@@ -124,6 +130,7 @@ export default function ThreadPanel({ container, members, conversationLabel }) {
           boxShadow: floatingShadow,
         }}
       >
+        <DropZone onFiles={attachments.add} disabled={!thread || parentDeleted} sx={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', px: 2, py: 1.25, borderBottom: `1px solid ${hairline}` }}>
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
             <Typography component="h2" sx={{ fontWeight: 800, fontSize: '1rem' }}>Thread</Typography>
@@ -181,9 +188,11 @@ export default function ThreadPanel({ container, members, conversationLabel }) {
               disabled={!thread}
               hasError={Boolean(sendError)}
               autoFocus
+              attachments={attachments}
             />
           )}
         </Box>
+        </DropZone>
       </Box>
     </Slide>
   );

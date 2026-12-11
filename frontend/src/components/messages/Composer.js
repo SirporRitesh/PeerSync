@@ -1,12 +1,15 @@
 // components/messages/Composer.js — the message box, with @mention suggestions.
 // Typing "@" lists matching members; arrows move, Enter or Tab inserts, Esc closes.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Avatar, Box, IconButton, Paper, Popper, Tooltip, Typography, InputBase, Grow } from '@mui/material';
+import { Alert, Box, Chip, IconButton, Paper, Popper, Tooltip, Typography, InputBase, Grow } from '@mui/material';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
+import AttachFileRoundedIcon from '@mui/icons-material/AttachFileRounded';
 import ClickSpark from '../reactbits/ClickSpark';
 import { filterMembers, mentionQueryAt } from './mentions';
 import { accent, accentTint, floatingShadow, hairline, muted } from './tokens';
 import { v } from '../../theme/tokens';
+import UserAvatar from '../UserAvatar';
+import { ALLOWED_TYPES, formatSize } from '../../utils/files';
 
 export default function Composer({
   value,
@@ -18,7 +21,11 @@ export default function Composer({
   hasError = false,
   autoFocus = false,
   ariaLabel,
+  attachments, // from useAttachments
 }) {
+  const fileInput = useRef(null);
+  const { files } = attachments;
+  const canSend = !disabled && (Boolean(value.trim()) || files.length > 0);
   const listId = useId();
   const anchorRef = useRef(null);
   const inputRef = useRef(null);
@@ -83,9 +90,32 @@ export default function Composer({
 
   return (
     <>
+      {attachments.error && (
+        <Alert severity="warning" sx={{ mb: 1 }} onClose={attachments.dismissError}>
+          {attachments.error}
+        </Alert>
+      )}
+      {files.length > 0 && (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mb: 0.75 }}>
+          {files.map((file, i) => (
+            <Chip
+              key={`${file.name}-${i}`}
+              data-testid="pending-attachment"
+              label={`${file.name} · ${formatSize(file.size)}`}
+              onDelete={() => attachments.remove(i)}
+              sx={{ maxWidth: '100%' }}
+            />
+          ))}
+        </Box>
+      )}
       <Paper
         ref={anchorRef}
         elevation={0}
+        onPaste={(e) => {
+          if (disabled || !e.clipboardData?.files.length) return;
+          e.preventDefault();
+          attachments.add(e.clipboardData.files);
+        }}
         sx={{
           border: '1px solid',
           borderColor: hasError ? 'error.main' : hairline,
@@ -98,6 +128,34 @@ export default function Composer({
           },
         }}
       >
+        <Box sx={{ p: 0.75, pr: 0, flexShrink: 0 }}>
+          <Tooltip title="Attach files">
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Attach files"
+                disabled={disabled}
+                onClick={() => fileInput.current.click()}
+                sx={{ width: 32, height: 32, color: muted }}
+              >
+                <AttachFileRoundedIcon sx={{ fontSize: 18 }} />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            accept={ALLOWED_TYPES.join(',')}
+            data-testid="composer-file-input"
+            onChange={(e) => {
+              attachments.add(Array.from(e.target.files));
+              e.target.value = ''; // so the same file can be picked again
+              inputRef.current?.focus();
+            }}
+          />
+        </Box>
         <InputBase
           multiline
           fullWidth
@@ -127,14 +185,14 @@ export default function Composer({
           sx={{ p: 1.5, fontSize: '0.95rem', lineHeight: 1.45, flexGrow: 1 }}
         />
         <Box sx={{ p: 0.75, flexShrink: 0 }}>
-          <ClickSpark sparkColor="#38BDF8" sparkCount={8} sparkRadius={18} sparkSize={8} duration={420} disabled={!value.trim() || disabled}>
+          <ClickSpark sparkColor="#38BDF8" sparkCount={8} sparkRadius={18} sparkSize={8} duration={420} disabled={!canSend}>
             <Tooltip title="Send (Enter)">
               <span>
                 <IconButton
                   size="small"
                   aria-label="Send message"
                   data-testid="send-button"
-                  disabled={!value.trim() || disabled}
+                  disabled={!canSend}
                   onMouseDown={(e) => e.preventDefault()} // keep focus in the box
                   onClick={() => onSubmit()}
                   sx={{
@@ -197,9 +255,7 @@ export default function Composer({
                       bgcolor: i === active ? accentTint : 'transparent',
                     }}
                   >
-                    <Avatar sx={{ width: 24, height: 24, fontSize: '0.72rem', bgcolor: i === active ? accent : undefined }}>
-                      {member.username[0]?.toUpperCase()}
-                    </Avatar>
+                    <UserAvatar user={member} size={24} />
                     <Typography component="span" sx={{ fontSize: '0.88rem', fontWeight: 700, color: i === active ? accent : 'text.primary' }}>
                       {member.username}
                     </Typography>

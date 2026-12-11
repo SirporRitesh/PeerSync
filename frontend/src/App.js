@@ -10,6 +10,7 @@ import { ColorModeProvider } from './contexts/ColorModeContext';
 import ToastProvider from './components/feedback/ToastProvider';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ChatProvider } from './contexts/ChatContext';
+import { ProfileProvider } from './contexts/ProfileContext';
 import { UserPreferencesProvider } from './contexts/UserPreferencesContext';
 import ErrorBoundary from './components/ErrorBoundary';
 import { NotificationProvider } from './contexts/NotificationContext';
@@ -82,9 +83,11 @@ function App() {
           <AuthProvider>
             <NotificationProvider>
               <ChatProvider>
-                <UserPreferencesProvider>
-                  <AppRoutes />
-                </UserPreferencesProvider>
+                <ProfileProvider>
+                  <UserPreferencesProvider>
+                    <AppRoutes />
+                  </UserPreferencesProvider>
+                </ProfileProvider>
               </ChatProvider>
             </NotificationProvider>
           </AuthProvider>

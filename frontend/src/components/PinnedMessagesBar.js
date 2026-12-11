@@ -3,6 +3,7 @@ import { Box, ButtonBase, Typography, IconButton, Collapse, Fade } from '@mui/ma
 import PushPinIcon from '@mui/icons-material/PushPin';
 import CloseIcon from '@mui/icons-material/Close';
 import { useChat } from '../contexts/ChatContext';
+import { previewOf } from '../utils/files';
 
 export default function PinnedMessagesBar() {
   const { currentChannelPinnedMessages, setHighlightedMessageId } = useChat();
@@ -33,7 +34,7 @@ export default function PinnedMessagesBar() {
               >
                 <PushPinIcon fontSize="small" color="primary" sx={{ mr: 0.5 }} />
                 <Typography variant="body2" sx={{ maxWidth: 180, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {pin.messageId?.content || '[Deleted]'}
+                  {previewOf(pin.messageId) || '[Deleted]'}
                 </Typography>
               </ButtonBase>
               <IconButton size="small" onClick={() => setHiddenPinIds(ids => [...ids, pin._id])}>

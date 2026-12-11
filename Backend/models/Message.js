@@ -15,12 +15,27 @@ const reactionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const attachmentSchema = new mongoose.Schema(
+  {
+    url: { type: String, required: true }, // path on this server, under /uploads/
+    name: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    size: { type: Number, required: true },
+  },
+  { _id: false }
+);
+
 const messageSchema = new mongoose.Schema(
   {
+    // Empty when a message is only files
     content: {
       type: String,
-      required: true,
+      default: '',
+      required() {
+        return !this.attachments?.length;
+      },
     },
+    attachments: { type: [attachmentSchema], default: [] },
     sender: {
       type: ObjectId,
       ref: "User",

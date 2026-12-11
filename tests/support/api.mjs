@@ -1,5 +1,8 @@
 // tests/support/api.mjs — runs the real backend against a throwaway local database.
 import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
@@ -10,6 +13,8 @@ export const WEB_URL = 'http://localhost:3099';
 
 const MONGO_URI = process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017/peersync_test';
 const JWT_SECRET = 'test-secret';
+// Test uploads never land in Backend/uploads
+export const UPLOAD_DIR = joinPath(tmpdir(), 'peersync-test-uploads');
 const BACKEND_DIR = fileURLToPath(new URL('../../Backend', import.meta.url));
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,7 +43,7 @@ export const startServer = async () => {
   let output = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: BACKEND_DIR,
-    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: '5099', CLIENT_URL: WEB_URL },
+    env: { ...process.env, MONGO_URI, JWT_SECRET, PORT: '5099', CLIENT_URL: WEB_URL, UPLOAD_DIR },
   });
   const collect = (data) => {
     output += data;
@@ -80,6 +85,7 @@ export const tearDown = async () => {
   await stopServer();
   if (mongoose.connection.readyState === 1) await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
+  rmSync(UPLOAD_DIR, { recursive: true, force: true });
 };
 
 export const collection = (name) => mongoose.connection.db.collection(name);
@@ -103,6 +109,31 @@ const expectOk = ({ status, body }) => {
   if (status >= 300) throw new Error(`Request failed (${status}): ${body.message}`);
   return body;
 };
+
+// Names of every file currently stored by the server
+export const storedFiles = () =>
+  existsSync(UPLOAD_DIR)
+    ? readdirSync(UPLOAD_DIR, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name)
+    : [];
+
+// A multipart request. `files` is [{ field, name, content, type }]
+export const upload = async (path, token, fields, files, method = 'POST') => {
+  const form = new FormData();
+  Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+  files.forEach(({ field = 'files', name, content, type }) => form.append(field, new Blob([content], { type }), name));
+  const response = await fetch(`${API_URL}/api${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  return { status: response.status, body: await response.json() };
+};
+
+// A real 1x1 PNG
+export const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpMIQAAAABJRU5ErkJggg==',
+  'base64'
+);
 
 export const PASSWORD = 'secret1';
 let userCount = 0;

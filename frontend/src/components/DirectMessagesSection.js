@@ -11,7 +11,7 @@ import {
 } from '@mui/material';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import PresenceDot from './PresenceDot';
+import PresenceAvatar from './PresenceAvatar';
 
 function DirectMessagesSection({
   selectedWorkspace,
@@ -71,9 +71,7 @@ function DirectMessagesSection({
                 onClick={() => selectChannel(_id)}
                 sx={{ pl: 3, pr: 3 }}
               >
-                <ListItemIcon>
-                  <PresenceDot isOnline={onlineUserIds.has(user._id)} />
-                </ListItemIcon>
+                <PresenceAvatar user={user} isOnline={onlineUserIds.has(user._id)} />
                 <ListItemText
                   primary={user.username}
                   primaryTypographyProps={{

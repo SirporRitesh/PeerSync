@@ -15,6 +15,8 @@ import MessageListSkeleton from './feedback/MessageListSkeleton';
 import TypingIndicator from './TypingIndicator';
 import Composer from './messages/Composer';
 import MessageItem from './messages/MessageItem';
+import DropZone from './messages/DropZone';
+import { useAttachments } from '../hooks/useAttachments';
 import ThreadPanel from './messages/ThreadPanel';
 import { MessageActionsProvider } from './messages/MessageActionsContext';
 import { hairline, floatingShadow, muted } from './messages/tokens';
@@ -53,6 +55,7 @@ export default function ChatWindow() {
     openThread,
   } = useChat();
   const setTyping = useTypingSender(socket, selectedChannelId);
+  const attachments = useAttachments(selectedChannelId);
   const { user: authUser } = useAuth();
   const { isMessageStarred, starMessage, unstarMessage } = useUserPreferences();
   const showNotification = useNotifier();
@@ -63,7 +66,7 @@ export default function ChatWindow() {
       (selectedWorkspace?.members || [])
         .map((m) => m.userId)
         .filter((u) => u?._id && u.username)
-        .map((u) => ({ _id: u._id, username: u.username, fullName: u.fullName || '' })),
+        .map((u) => ({ ...u, fullName: u.fullName || '' })),
     [selectedWorkspace]
   );
   const usernames = useMemo(() => workspaceMembers.map((m) => m.username), [workspaceMembers]);
@@ -161,22 +164,26 @@ export default function ChatWindow() {
 
   const handleSendMessage = () => {
     const content = draft.trim();
-    if (!content || !selectedChannelId) return;
+    const { files } = attachments;
+    if ((!content && !files.length) || !selectedChannelId) return;
     const channelId = selectedChannelId;
 
     setDraft('');
     setSendError(null);
     setTyping(false);
+    attachments.clear();
 
     sendQueue.current = sendQueue.current.then(async () => {
       try {
-        const { message } = await api.postMessage(channelId, content);
+        const { message } = await api.postMessage(channelId, content, undefined, files);
         sentByMe.current = true;
         latestAddMessage.current(message); // shows it even if the socket is down; duplicates are ignored
       } catch (err) {
         console.error('Error sending message:', err);
         setSendError(err.response?.data?.message || 'Failed to send message.');
-        setDraft((current) => (current ? `${content}\n${current}` : content)); // don't lose the text
+        // don't lose the text or the files
+        setDraft((current) => (current && content ? `${content}\n${current}` : current || content));
+        attachments.restore(files);
       }
     });
   };
@@ -246,6 +253,7 @@ export default function ChatWindow() {
 
   return (
     <MessageActionsProvider value={messageActions}>
+      <DropZone onFiles={attachments.add} disabled={!selectedChannelId} sx={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <Box
         ref={rootRef}
         sx={{
@@ -367,6 +375,7 @@ export default function ChatWindow() {
             placeholder={conversation ? `Message ${isDirect ? '' : '#'}${conversation.name}` : 'Select a channel to send messages'}
             disabled={!selectedChannelId}
             hasError={Boolean(sendError)}
+            attachments={attachments}
           />
         </Box>
 
@@ -378,6 +387,7 @@ export default function ChatWindow() {
           onConfirm={handleConfirmReplaceOldestPin}
         />
       </Box>
+      </DropZone>
     </MessageActionsProvider>
   );
 }
