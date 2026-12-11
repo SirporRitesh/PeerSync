@@ -18,8 +18,8 @@ router.post('/login', asyncHandler(async (req, res) => {
 
 // Get user info route
 router.get('/user', verifyToken, (req, res) => {
-  const { _id, username, firstName, lastName, email } = req.user;
-  res.status(200).json({ id: _id, username, firstName, lastName, email });
+  const { _id, username, fullName, email } = req.user;
+  res.status(200).json({ id: _id, username, fullName, email });
 });
 
 export default router;

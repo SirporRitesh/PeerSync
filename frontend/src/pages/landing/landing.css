@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Halden-style pill button: a glowing dot that grows into an arrow on hover */
+@layer components {
+  .ps-btn {
+    @apply relative inline-flex items-center whitespace-nowrap rounded-full bg-ink font-medium text-white no-underline;
+    height: 44px;
+    padding: 0 48px 0 20px;
+    font-size: 14px;
+    letter-spacing: -0.01em;
+    border: 0;
+    cursor: pointer;
+    transition: background-color .2s ease, opacity .2s ease;
+  }
+  .ps-btn:disabled { opacity: .6; cursor: progress; }
+  .ps-btn:focus-visible { outline: 2px solid #38BDF8; outline-offset: 3px; }
+  .ps-btn .ps-dot {
+    position: absolute; right: 16px; top: 50%;
+    width: 10px; height: 10px; margin-top: -5px;
+    border-radius: 999px; background: #2FE0D0;
+    box-shadow: 0 0 10px rgba(47, 224, 208, .7);
+    display: grid; place-items: center;
+    transition: width .45s cubic-bezier(.22,.7,.2,1), height .45s cubic-bezier(.22,.7,.2,1),
+      margin .45s cubic-bezier(.22,.7,.2,1), right .45s cubic-bezier(.22,.7,.2,1), box-shadow .45s;
+  }
+  .ps-btn .ps-dot svg { opacity: 0; transform: translateX(-4px); transition: opacity .3s .05s, transform .3s .05s; }
+  .ps-btn:hover:not(:disabled) .ps-dot, .ps-btn:focus-visible .ps-dot {
+    width: 34px; height: 34px; margin-top: -17px; right: 5px; box-shadow: none;
+  }
+  .ps-btn:hover:not(:disabled) .ps-dot svg, .ps-btn:focus-visible .ps-dot svg { opacity: 1; transform: none; }
+  .ps-btn.ps-btn-light { @apply bg-white text-ink; }
+  .ps-btn.ps-btn-lg { height: 56px; padding: 0 60px 0 26px; font-size: 16px; }
+  .ps-btn.ps-btn-lg .ps-dot { right: 22px; }
+  .ps-btn.ps-btn-lg:hover:not(:disabled) .ps-dot { width: 44px; height: 44px; margin-top: -22px; right: 6px; }
+
+  .ps-input {
+    @apply w-full rounded-xl border border-solid bg-white px-4 text-[15px] text-ink outline-none;
+    height: 46px;
+    border-color: #E2E8F0;
+    font-family: inherit;
+    box-sizing: border-box;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .ps-input::placeholder { color: #8A9BB8; }
+  .ps-input:focus { border-color: #4A67E0; box-shadow: 0 0 0 4px rgba(74, 103, 224, .14); }
+  .ps-input-dark {
+    background: rgba(255, 255, 255, .04); color: #E6EDF7; border-color: rgba(148, 163, 184, .22);
+  }
+  .ps-input-dark:focus { border-color: #7C96F5; box-shadow: 0 0 0 4px rgba(124, 150, 245, .18); }
+
+  .ps-fade-up { opacity: 0; transform: translateY(14px); animation: ps-fu .9s cubic-bezier(.22,.7,.2,1) forwards; animation-delay: var(--d, 0s); }
+}
+
+@keyframes ps-fu { to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-fade-up { animation: none; opacity: 1; transform: none; }
+  .ps-btn .ps-dot, .ps-btn .ps-dot svg { transition: none; }
+}

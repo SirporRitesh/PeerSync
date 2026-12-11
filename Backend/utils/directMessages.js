@@ -6,7 +6,7 @@ import Workspace from '../models/Workspace.js';
 // The same for both people, so each pair has one conversation per workspace
 const directKey = (workspaceId, userIds) => [workspaceId, ...userIds.map(String).sort()].join(':');
 
-const PARTICIPANT_FIELDS = 'username firstName lastName';
+const PARTICIPANT_FIELDS = 'username fullName';
 
 // Shape for the client. `members` must be populated. Null if the other account was deleted.
 const toClient = (channel, userId) => {

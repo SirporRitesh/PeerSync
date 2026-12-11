@@ -2,6 +2,8 @@ import React from 'react';
 import { Drawer, List, ListItem, ListItemText, IconButton, Typography, Button } from '@mui/material';
 import StarIcon from '@mui/icons-material/Star';
 import { useUserPreferences } from '../contexts/UserPreferencesContext';
+import EmptyState from './feedback/EmptyState';
+import MessageListSkeleton from './feedback/MessageListSkeleton';
 
 export default function StarredMessagesPanel({ open, onClose, onGoToMessage }) {
   const { starredMessagesList, isLoadingStarredMessages, unstarMessage } = useUserPreferences();
@@ -11,15 +13,11 @@ export default function StarredMessagesPanel({ open, onClose, onGoToMessage }) {
       <Typography variant="h6" sx={{ p: 2 }}>
         Starred Messages
       </Typography>
-      <List sx={{ width: 350 }}>
+      <List sx={{ width: { xs: '100vw', sm: 360 }, px: 1 }}>
         {isLoadingStarredMessages ? (
-          <ListItem>
-            <ListItemText primary="Loading..." />
-          </ListItem>
+          <MessageListSkeleton rows={3} />
         ) : starredMessagesList.length === 0 ? (
-          <ListItem>
-            <ListItemText primary="No starred messages." />
-          </ListItem>
+          <EmptyState compact title="Star messages to find them here" body="Use the star on any message to save it for later." />
         ) : (
           starredMessagesList.map((star) => (
             <ListItem

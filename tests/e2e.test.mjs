@@ -268,7 +268,7 @@ test('direct messages: start from the member list and chat live', async () => {
 
   await annTab.click(`${ann.username} (you)`, 'members'); // does nothing
   await annTab.click(joe.username, 'members');
-  await annTab.waitForText(`This is the start of your conversation with ${joe.username}`);
+  await annTab.waitForText(`Start a conversation with ${joe.fullName}`);
   assert.equal(await annTab.title(), joe.username);
   assert.equal((await joeTab.row(ann.username, 'directs')).exists, false);
 
@@ -352,8 +352,7 @@ test('leaving the last workspace still offers a way forward', async () => {
   await joeTab.reload();
   await joeTab.waitForText('You’re not in a workspace yet');
 
-  await joeTab.click('Join workspace');
-  await joeTab.fill('#workspace-dialog-input', ann.workspace.inviteCode.toLowerCase());
+  await joeTab.fill('input[name=inviteCode]', ann.workspace.inviteCode.toLowerCase());
   await joeTab.page.keyboard.press('Enter');
   await waitFor('joe to be back', async () => (await joeTab.workspace()) === 'Alpha');
   await annTab.waitForPresence(joe.username, true);
@@ -361,26 +360,71 @@ test('leaving the last workspace still offers a way forward', async () => {
 
 test('signing up lands in the new or joined workspace', async () => {
   const owner = await signup('owner', 'Alpha');
-  for (const [action, field, value, expected] of [
-    ['create', 'workspaceName', 'Cat HQ', 'Cat HQ'],
-    ['join', 'inviteCode', owner.workspace.inviteCode, 'Alpha'],
+  for (const [action, field, value, button, expected] of [
+    ['create', 'workspaceName', 'Cat HQ', 'Create workspace', 'Cat HQ'],
+    ['join', 'inviteCode', owner.workspace.inviteCode, 'Join workspace', 'Alpha'],
   ]) {
     const tab = await Tab.open(await newProfile(), '/signup');
     const name = `new${action}`;
-    await tab.fill('input[name=firstName]', name);
-    await tab.fill('input[name=lastName]', 'Test');
-    await tab.fill('input[name=username]', name);
-    await tab.fill('input[name=email]', `${name}@example.com`);
-    await tab.fill('input[name=password]', PASSWORD);
-    await tab.fill('input[name=confirmPassword]', PASSWORD);
-    await tab.page.click(`input[type=radio][value=${action}]`);
-    await tab.fill(`input[name=${field}]`, value);
+    await tab.fill('#signup input[name=fullName]', `${name} Test`);
+    await tab.fill('#signup input[name=username]', name);
+    await tab.fill('#signup input[name=email]', `${name}@example.com`);
+    await tab.fill('#signup input[name=password]', PASSWORD);
     await tab.page.keyboard.press('Enter');
-    await waitFor(`workspace ${expected}`, async () => (await tab.workspace()) === expected);
+    await tab.fill(`#signup input[name=${field}]`, value);
+    await tab.click(button);
+    await waitFor(`workspace ${expected}`, async () => (await tab.workspace().catch(() => null)) === expected);
     await sleep(1000); // it must also stay there
     assert.equal(await tab.workspace(), expected);
     assert.equal(await tab.title(), '# general');
   }
+});
+
+test('reloading during the workspace step still offers create or join', async () => {
+  const tab = await Tab.open(await newProfile(), '/signup');
+  await tab.fill('#signup input[name=fullName]', 'Rae Load');
+  await tab.fill('#signup input[name=username]', 'raeload');
+  await tab.fill('#signup input[name=email]', 'raeload@example.com');
+  await tab.fill('#signup input[name=password]', PASSWORD);
+  await tab.page.keyboard.press('Enter');
+  await tab.waitForElement('#signup input[name=workspaceName]');
+  await tab.page.reload();
+  await tab.waitForElement('input[name=workspaceName]');
+  await tab.waitForElement('input[name=inviteCode]');
+});
+
+test('logging in from the hero during the workspace step opens that account', async () => {
+  const owner = await signup('hero', 'Alpha');
+  const tab = await Tab.open(await newProfile(), '/signup');
+  await tab.fill('#signup input[name=fullName]', 'Half Way');
+  await tab.fill('#signup input[name=username]', 'halfway');
+  await tab.fill('#signup input[name=email]', 'halfway@example.com');
+  await tab.fill('#signup input[name=password]', PASSWORD);
+  await tab.page.keyboard.press('Enter');
+  await tab.waitForElement('#signup input[name=workspaceName]');
+  await tab.fill('[data-testid=landing-hero] input[name=email]', owner.email);
+  await tab.fill('[data-testid=landing-hero] input[name=password]', PASSWORD);
+  await tab.page.keyboard.press('Enter');
+  await waitFor('the existing account\'s workspace', async () => (await tab.workspace().catch(() => null)) === 'Alpha');
+});
+
+test('first paint: signed-out visitors see the light landing, signed-in users keep dark mode', async () => {
+  const firstPaint = () => {
+    localStorage.setItem('colorMode', 'dark');
+    document.addEventListener('DOMContentLoaded', () => {
+      window.firstPaint = document.documentElement.style.background;
+    });
+  };
+  const visitor = await Tab.open(await newProfile(), '/');
+  await visitor.page.evaluateOnNewDocument(firstPaint);
+  await visitor.page.reload();
+  assert.equal(await visitor.page.evaluate(() => window.firstPaint), 'rgb(255, 255, 255)');
+
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  await tab.page.evaluateOnNewDocument(firstPaint);
+  await tab.page.reload();
+  assert.equal(await tab.page.evaluate(() => window.firstPaint), 'rgb(7, 13, 25)');
 });
 
 // --- M4: rich messaging ---
@@ -465,7 +509,7 @@ test('reactions toggle live, and @mentions are suggested and highlighted', async
   await annTab.waitForMessage(text);
   const pills = await annTab.page.$$eval('[data-mention]', (els) =>
     els.map((el) => [el.dataset.mention, getComputedStyle(el).backgroundColor]));
-  assert.deepEqual(pills, [[kim.username, 'rgba(81, 18, 129, 0.08)'], [ann.username, 'rgb(255, 241, 199)']]);
+  assert.deepEqual(pills, [[kim.username, 'rgba(74, 103, 224, 0.08)'], [ann.username, 'rgb(254, 243, 199)']]);
 
   // React from the picker, then toggle by clicking the pill
   await annTab.messageButton(text, 'Add reaction');
@@ -479,6 +523,38 @@ test('reactions toggle live, and @mentions are suggested and highlighted', async
   await annTab.page.evaluate(() => document.querySelector('[data-testid=reactions] [aria-pressed]').click());
   await waitFor('ann to take hers back', async () =>
     JSON.stringify(await joeTab.reactions(text)) === JSON.stringify([{ emoji: '🎉', count: 1, mine: true }]));
+});
+
+test('a reaction pops when it lands, for the reactor and for everyone else', async () => {
+  const { ann, joe, general } = await createTeam();
+  await post(ann, general, 'pop me');
+  const [annTab, joeTab] = [await signIn(ann), await signIn(joe)];
+  for (const tab of [annTab, joeTab]) {
+    await tab.waitForMessage('pop me');
+    await tab.page.evaluate(() => {
+      window.pops = 0;
+      document.addEventListener('animationend', (e) => { if (e.animationName.includes('reaction-pop')) window.pops += 1; });
+    });
+  }
+  const pops = (tab) => tab.page.evaluate(() => window.pops);
+
+  // The first reaction on a message: a brand-new pill
+  await annTab.messageButton('pop me', 'Add reaction');
+  await annTab.waitForElement('[data-testid=emoji-picker]');
+  await annTab.page.click('[aria-label="React with 🎉"]');
+  await waitFor('ann\'s new pill to pop', async () => (await pops(annTab)) === 1);
+  await waitFor('joe\'s new pill to pop', async () => (await pops(joeTab)) === 1);
+
+  // Adding to an existing pill pops it again
+  await joeTab.page.evaluate(() => document.querySelector('[data-testid=reactions] [aria-pressed]').click());
+  await waitFor('joe\'s pill to pop again', async () => (await pops(joeTab)) === 2);
+  await waitFor('ann\'s pill to pop again', async () => (await pops(annTab)) === 2);
+
+  // Taking a reaction back does not pop
+  await joeTab.page.evaluate(() => document.querySelector('[data-testid=reactions] [aria-pressed]').click());
+  await waitFor('the count to drop', async () => (await joeTab.reactions('pop me'))[0]?.count === 1);
+  await sleep(500);
+  assert.equal(await pops(joeTab), 2);
 });
 
 test('history loads upward in pages and keeps your place', async () => {
@@ -508,4 +584,94 @@ test('history loads upward in pages and keeps your place', async () => {
   await waitFor('the last page', async () => (await tab.messages()).length === 70);
   assert.equal((await tab.messages())[0], 'old 0');
   await tab.waitForElement('[data-testid=history-start]');
+});
+
+// --- M5: UI/UX overhaul ---
+
+const bodyBackground = (tab) => tab.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const LIGHT_BG = 'rgb(255, 255, 255)';
+const DARK_BG = 'rgb(7, 13, 25)';
+
+test('theme toggle persists across reload', async () => {
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  const before = await bodyBackground(tab);
+  assert.ok([LIGHT_BG, DARK_BG].includes(before), `unexpected background ${before}`);
+  await tab.page.click('[data-testid=theme-toggle]');
+  const expected = before === LIGHT_BG ? DARK_BG : LIGHT_BG;
+  await waitFor('the other theme', async () => (await bodyBackground(tab)) === expected);
+
+  await tab.reload();
+  assert.equal(await bodyBackground(tab), expected);
+});
+
+test('top bar shows the real member count', async () => {
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  await waitFor('the member count', async () =>
+    (await tab.page.$eval('[data-testid=member-count]', (el) => el.innerText.trim()).catch(() => null)) === '2'
+  );
+});
+
+test('user menu logs out to the landing page', async () => {
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  await tab.page.click('[data-testid=user-menu-button]');
+  await tab.click('Log out');
+  await tab.waitForElement('input[type=password]');
+});
+
+test('inviting a user from the workspace menu adds them', async () => {
+  const { ann, xen } = await createTeam();
+  const tab = await signIn(ann);
+  await tab.openMenu('Invite people');
+  await tab.fill('#user-identifier', xen.username);
+  await tab.click('Add to workspace');
+  await waitFor('the new member', async () =>
+    (await tab.page.$eval('[data-testid=member-count]', (el) => el.innerText.trim()).catch(() => null)) === '3'
+  );
+});
+
+test('mobile drawer opens the sidebar', async () => {
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  await tab.page.setViewport({ width: 390, height: 844 });
+  const sidebarVisible = () =>
+    tab.page.evaluate(() => {
+      const el = document.querySelector('[data-testid=members]');
+      if (!el) return false;
+      const { right, width } = el.getBoundingClientRect();
+      return width > 0 && right > 0 && getComputedStyle(el).visibility !== 'hidden';
+    });
+  await waitFor('the sidebar to hide', async () => !(await sidebarVisible()));
+  await tab.page.click('[data-testid=mobile-menu-button]');
+  await waitFor('the drawer to open', sidebarVisible);
+  await tab.click('general');
+  await waitFor('the drawer to close', async () => !(await sidebarVisible()));
+});
+
+test('a new channel shows its empty state', async () => {
+  const { ann } = await createTeam();
+  const tab = await signIn(ann);
+  await tab.click('dev');
+  await waitFor('the empty state', async () =>
+    ((await tab.page.$eval('[data-testid=empty-state]', (el) => el.innerText).catch(() => '')) || '').includes('very beginning of #dev')
+  );
+});
+
+test('landing shows the hero login', async () => {
+  const tab = await Tab.open(await newProfile(), '/');
+  await tab.waitForElement('[data-testid=landing-hero] input[name=email]');
+  await tab.waitForElement('[data-testid=landing-hero] input[name=password]');
+});
+
+test('landing redirects signed-in users', async () => {
+  const { ann } = await createTeam();
+  const profile = await newProfile();
+  await signIn(ann, profile);
+  for (const path of ['/', '/login', '/signup']) {
+    const tab = await Tab.open(profile, path);
+    await tab.waitUntilLoaded();
+    assert.equal(await tab.page.$('[data-testid=landing-hero]'), null, `${path} must not show the landing page`);
+  }
 });

@@ -32,43 +32,15 @@ export const login = async (email, password) => {
   return response.data; // { message: '...', token: '...' }
 };
 
-export const signup = async (userData) => {
-  try {
-    // Prepare the payload based on signup action
-    const payload = {
-      firstName: userData.firstName,
-      lastName: userData.lastName,
-      username: userData.username,
-      email: String(userData.email).trim().toLowerCase(),
-      password: userData.password,
-    };
-
-    // Add workspace-specific data based on the action
-    if (userData.inviteCode) {
-      payload.inviteCode = userData.inviteCode.toUpperCase();
-      payload.action = 'join';
-    } else if (userData.workspaceName) {
-      payload.workspaceName = userData.workspaceName.trim();
-      payload.action = 'create';
-    }
-
-    console.log('Attempting signup with payload:', {
-      ...payload,
-      password: '[REDACTED]'
-    });
-
-    const response = await apiClient.post('/auth/signup', payload);
-    console.log('Signup success response:', response.data);
-    return response.data;
-  } catch (error) {
-    console.error('Signup API error:', {
-      status: error.response?.status,
-      statusText: error.response?.statusText,
-      data: error.response?.data,
-      headers: error.response?.headers
-    });
-    throw error;
-  }
+// Creates the account only; the workspace is created or joined in the next step
+export const signup = async ({ fullName, username, email, password }) => {
+  const response = await apiClient.post('/auth/signup', {
+    fullName: fullName.trim(),
+    username: username.trim().toLowerCase(),
+    email: String(email).trim().toLowerCase(),
+    password,
+  });
+  return response.data;
 };
 
 export const getUserInfo = async (token) => {

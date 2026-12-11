@@ -89,6 +89,7 @@ export class Tab {
     const page = await profile.newPage();
     page.on('pageerror', (err) => pageErrors.push(err.message));
     page.on('dialog', (dialog) => dialog.accept());
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]); // the OS setting must not change results
     await page.evaluateOnNewDocument(instrumentPage);
     await page.goto(WEB_URL + path);
     return new Tab(page);
@@ -314,7 +315,10 @@ export class Tab {
       const el = [...document.querySelectorAll('[id^=message-]')].find((m) => m.innerText.includes(content));
       if (!el) return false;
       const { top, bottom } = el.getBoundingClientRect();
-      return top > 50 && bottom < window.innerHeight && getComputedStyle(el).backgroundColor.includes('255, 214, 0');
+      // The highlight colour comes from the theme's --ps-highlight token
+      const flat = (value) => value.replace(/\s/g, '');
+      const highlight = getComputedStyle(document.documentElement).getPropertyValue('--ps-highlight');
+      return top > 50 && bottom < window.innerHeight && flat(getComputedStyle(el).backgroundColor) === flat(highlight);
     }, text);
   }
 

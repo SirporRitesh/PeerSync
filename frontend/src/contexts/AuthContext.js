@@ -8,8 +8,6 @@ import {
   restoreSession,
   saveSession,
 } from '../services/session';
-import Swal from 'sweetalert2';
-import { enqueueSnackbar } from 'notistack'; // Import MUI Snackbar
 
 const AuthContext = createContext(null);
 
@@ -20,6 +18,7 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true); // Start loading until checked
+  const [onboarding, setOnboarding] = useState(false);
   const [error, setError] = useState(null);
 
   const startSession = useCallback((session) => {
@@ -74,14 +73,14 @@ export const AuthProvider = ({ children }) => {
   );
 
   const loginUser = async (email, password) => {
-    setError(null); // Clear previous errors
-    setIsLoading(true); // Added for consistency
+    setError(null);
+    // isLoading is only for the first session check: toggling it here would unmount the login form
     try {
       const data = await api.login(email, password);
       if (data.token && data.user) {
         saveSession(data);
         startSession(data);
-        setIsLoading(false);
+        setOnboarding(false); // logging in mid-signup switches to that account
         return true;
       }
       // Should not reach here if API is well-behaved
@@ -95,60 +94,48 @@ export const AuthProvider = ({ children }) => {
       } else {
         setError(errorMessage);
       }
-      endSession();
-      setIsLoading(false);
+      // A failed attempt mid-signup must not sign out the account just created
+      if (!onboarding) endSession();
       return false;
     }
   };
 
-  const signupUser = async (userData) => {
+  // Creates the account and signs in. `onboarding` keeps the landing page up for the
+  // workspace step that follows; finishOnboarding() hands over to the app.
+  const signupUser = async ({ fullName, username, email, password }) => {
     setError(null);
     try {
-      console.log('Starting signup process for:', userData.email);
-      
-      const data = await api.signup(userData);
-      
-      if (data.token && data.user) {
-        saveSession(data);
-        
-        // Store workspace details if available
-        if (data.workspace) {
-          localStorage.setItem('currentWorkspace', JSON.stringify(data.workspace));
-        }
-        
-        startSession(data);
-        
-        // Navigate to the workspace if created
-        if (data.workspace) {
-          return { success: true, workspaceId: data.workspace.id };
-        }
-        return { success: true };
-      }
-      
-      setError('Invalid response from server');
-      return { success: false };
+      const data = await api.signup({ fullName, username, email, password });
+      if (!data.token || !data.user) throw new Error('Invalid response from server');
+      setOnboarding(true);
+      saveSession(data);
+      startSession(data);
+      return { success: true };
     } catch (err) {
-      console.error('Detailed signup error:', err);
       const errorMessage = err.response?.data?.message || 'Signup failed. Please try again.';
-      setError(errorMessage);
       return { success: false, error: errorMessage };
     }
   };
 
+  const finishOnboarding = useCallback(() => setOnboarding(false), []);
+
   const logoutUser = () => {
     if (userId) announceLogout(userId);
     endSession();
+    setOnboarding(false);
     setError(null);
   };
 
   const value = {
     token,
-    user, // contains { id, username, firstName, lastName, email }
+    user, // contains { id, username, fullName, email }
     isAuthenticated,
     isLoading,
     error,
     loginUser,
     signupUser,
+    onboarding,
+    finishOnboarding,
     logoutUser,
     clearError: () => setError(null), // Helper to clear errors manually if needed
   };
@@ -163,18 +150,4 @@ export const useAuth = () => {
     throw new Error('useAuth must be used within an AuthProvider');
   }
   return context;
-};
-
-export const signup = async (userData) => {
-  console.log('Mock Signup API Called:', userData);
-  return {
-    token: 'mockToken123',
-    user: {
-      userId: 'mockUserId',
-      username: userData.username,
-      firstName: userData.firstName,
-      lastName: userData.lastName,
-      email: userData.email,
-    },
-  };
 };

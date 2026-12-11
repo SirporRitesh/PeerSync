@@ -6,7 +6,7 @@ import User from '../models/User.js';
 import { assertObjectId } from './access.js';
 import HttpError from './httpError.js';
 
-export const SENDER_FIELDS = 'username _id firstName lastName';
+export const SENDER_FIELDS = 'username _id fullName';
 export const PAGE_SIZE = 30;
 const PREVIEW_LENGTH = 140;
 

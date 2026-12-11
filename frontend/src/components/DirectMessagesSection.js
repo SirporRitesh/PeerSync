@@ -31,7 +31,7 @@ function DirectMessagesSection({
 
   return (
     <>
-      <Divider sx={{ bgcolor: 'rgba(255, 255, 255, 0.1)', my: 1 }} />
+      <Divider sx={{ bgcolor: 'sidebar.border', my: 1 }} />
       <List dense data-testid="direct-messages">
         <ListItemButton onClick={toggleDmsOpen} sx={{ '&:hover': { bgcolor: 'transparent' } }}>
           <ListItemIcon sx={{ minWidth: '20px' }}>
@@ -46,7 +46,7 @@ function DirectMessagesSection({
             primaryTypographyProps={{
               variant: 'caption',
               fontWeight: 'bold',
-              color: 'text.slackHeader',
+              color: 'sidebar.textMuted',
               textTransform: 'uppercase',
             }}
           />
@@ -60,7 +60,7 @@ function DirectMessagesSection({
                 primaryTypographyProps={{
                   variant: 'body2',
                   fontStyle: 'italic',
-                  color: 'text.slack',
+                  color: 'sidebar.text',
                 }}
               />
             )}

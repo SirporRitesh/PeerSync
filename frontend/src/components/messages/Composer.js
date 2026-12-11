@@ -1,9 +1,12 @@
 // components/messages/Composer.js — the message box, with @mention suggestions.
 // Typing "@" lists matching members; arrows move, Enter or Tab inserts, Esc closes.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Avatar, Box, Paper, Popper, Typography, InputBase, Grow } from '@mui/material';
+import { Avatar, Box, IconButton, Paper, Popper, Tooltip, Typography, InputBase, Grow } from '@mui/material';
+import SendRoundedIcon from '@mui/icons-material/SendRounded';
+import ClickSpark from '../reactbits/ClickSpark';
 import { filterMembers, mentionQueryAt } from './mentions';
 import { accent, accentTint, floatingShadow, hairline, muted } from './tokens';
+import { v } from '../../theme/tokens';
 
 export default function Composer({
   value,
@@ -85,13 +88,13 @@ export default function Composer({
         elevation={0}
         sx={{
           border: '1px solid',
-          borderColor: hasError ? 'error.main' : '#bababa',
+          borderColor: hasError ? 'error.main' : hairline,
           borderRadius: '8px',
           display: 'flex',
-          overflow: 'hidden',
+          alignItems: 'flex-end',
           '&:focus-within': {
             borderColor: hasError ? 'error.main' : 'primary.main',
-            boxShadow: hasError ? '0 0 0 1px #d32f2f' : `0 0 0 1px ${accent}`,
+            boxShadow: hasError ? `0 0 0 1px ${v('danger')}` : `0 0 0 1px ${accent}`,
           },
         }}
       >
@@ -123,6 +126,35 @@ export default function Composer({
           onBlur={() => setMention(null)}
           sx={{ p: 1.5, fontSize: '0.95rem', lineHeight: 1.45, flexGrow: 1 }}
         />
+        <Box sx={{ p: 0.75, flexShrink: 0 }}>
+          <ClickSpark sparkColor="#38BDF8" sparkCount={8} sparkRadius={18} sparkSize={8} duration={420} disabled={!value.trim() || disabled}>
+            <Tooltip title="Send (Enter)">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="Send message"
+                  data-testid="send-button"
+                  disabled={!value.trim() || disabled}
+                  onMouseDown={(e) => e.preventDefault()} // keep focus in the box
+                  onClick={() => onSubmit()}
+                  sx={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: '8px',
+                    bgcolor: 'primary.main',
+                    color: 'primary.contrastText',
+                    transition: 'transform 120ms, background-color 120ms, opacity 120ms',
+                    '&:hover': { bgcolor: 'primary.dark' },
+                    '&:active': { transform: 'scale(0.92)' },
+                    '&.Mui-disabled': { bgcolor: 'transparent', color: muted, opacity: 0.6 },
+                  }}
+                >
+                  <SendRoundedIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          </ClickSpark>
+        </Box>
       </Paper>
 
       <Popper

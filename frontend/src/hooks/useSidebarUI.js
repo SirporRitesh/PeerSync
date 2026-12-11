@@ -2,9 +2,11 @@
 import { useState, useRef, useEffect } from 'react';
 import * as api from '../services/api';
 import { useChat } from '../contexts/ChatContext';
+import useToast from '../components/feedback/useToast';
 
 export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorkspaces, selectWorkspace, selectChannel, logoutUser }) {
   const { setWorkspaceDialog } = useChat();
+  const toast = useToast();
 
   // Local UI states
   const [channelsOpen, setChannelsOpen] = useState(true);
@@ -54,10 +56,10 @@ export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorksp
   const handleCopyToClipboard = (text) => {
     navigator.clipboard
       .writeText(text)
-      .then(() => alert('Invite code copied to clipboard!'))
+      .then(() => toast.success('Invite code copied'))
       .catch((err) => {
         console.error('Failed to copy invite code: ', err);
-        alert('Failed to copy invite code.');
+        toast.error('Could not copy the invite code');
       });
     handleInviteMenuClose();
   };
@@ -77,10 +79,10 @@ export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorksp
     try {
       await api.addUserToWorkspace(selectedWorkspace._id, inviteUserIdentifier.trim());
       await fetchInitialWorkspaces();
-      alert('User invited/added successfully!');
+      toast.success(`Added ${inviteUserIdentifier.trim()} to ${selectedWorkspace.name}`);
       handleCloseAddUserDialog();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to add user.');
+      toast.error(err.response?.data?.message || 'Could not add that user');
     } finally {
       setAddUserLoading(false);
     }
@@ -102,7 +104,7 @@ export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorksp
         setShowAddChannelInput(false);
         setNewChannelName('');
       } catch (err) {
-        alert(err.response?.data?.message || 'Failed to create channel.');
+        toast.error(err.response?.data?.message || 'Could not create the channel');
       }
     } else if (e.key === 'Escape') {
       setShowAddChannelInput(false);
@@ -146,7 +148,7 @@ export function useSidebarUI({ selectedWorkspace, workspaces, fetchInitialWorksp
       setLeaveModalOpen(true);
     } catch (err) {
       console.error('Error leaving workspace:', err);
-      alert(err.response?.data?.message || 'Failed to leave workspace.');
+      toast.error(err.response?.data?.message || 'Could not leave the workspace');
     }
   };
 
