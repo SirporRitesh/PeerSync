@@ -43,10 +43,9 @@ router.post('/', verifyToken, asyncHandler(async (req, res) => {
     throw new HttpError(403, 'You are not a member of this workspace');
   }
 
-  const existingChannel = await Channel.findOne({
-    workspace: workspaceId,
-    name: name.trim().toLowerCase(),
-  });
+  // Strength 2 compares letters without their case, so "Dev" and "dev" are the same name
+  const existingChannel = await Channel.findOne({ workspace: workspaceId, name: name.trim() })
+    .collation({ locale: 'en', strength: 2 });
   if (existingChannel) {
     throw new HttpError(400, `Channel '${name}' already exists in this workspace.`);
   }

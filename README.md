@@ -2,6 +2,8 @@
 
 Real-time team chat: workspaces, channels, direct messages, threads, reactions, mentions, search and file sharing.
 
+**Live demo: <https://peersync-sfs4.onrender.com>** (free hosting, so the first load can take up to a minute)
+
 ![PeerSync showing an #engineering channel with an image, a thread and a file attachment](docs/screenshot.png)
 
 ## Tech stack

@@ -137,6 +137,17 @@ test('channels: outsiders are kept out', async () => {
   }
 });
 
+test('channels: names are unique within a workspace, whatever the case', async () => {
+  const { ann, xen, workspaceId } = await createTeam();
+  await expectStatus(201, 'POST', '/channels', ann.token, { workspaceId, name: 'Design Review' });
+  for (const name of ['Design Review', 'design review', '  DESIGN REVIEW  ', 'DEV']) {
+    await expectStatus(400, 'POST', '/channels', ann.token, { workspaceId, name });
+  }
+  // Regex characters are only characters, and other workspaces have their own names
+  await expectStatus(201, 'POST', '/channels', ann.token, { workspaceId, name: 'de.' });
+  await expectStatus(201, 'POST', '/channels', xen.token, { workspaceId: xen.workspace.id, name: 'design review' });
+});
+
 test('channels: live messages reach members, until they leave', async () => {
   const { ann, joe, xen, workspaceId, general } = await createTeam();
   const [annSocket, joeSocket, xenSocket] = await Promise.all([ann, joe, xen].map(open));
