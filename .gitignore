@@ -9,6 +9,9 @@ node_modules/
 # build output
 frontend/build/
 
+# files uploaded while running the app
+Backend/uploads/
+
 # logs & OS
 npm-debug.log*
 *.log

@@ -10,6 +10,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import createWorkspace from '../utils/createWorkspace.js';
 import { directChannelIds } from '../utils/directMessages.js';
 import HttpError from '../utils/httpError.js';
+import { PROFILE_FIELDS } from '../utils/profile.js';
 
 const router = express.Router();
 
@@ -57,7 +58,7 @@ router.get('/:id', verifyToken, asyncHandler(async (req, res) => {
   const workspace = await requireWorkspaceMember(req.params.id, req.user._id);
   await workspace.populate([
     { path: 'channels' },
-    { path: 'members.userId', select: 'username fullName email _id' },
+    { path: 'members.userId', select: `${PROFILE_FIELDS} email` },
   ]);
   res.status(200).json(workspace);
 }));
@@ -106,7 +107,7 @@ router.post('/join', verifyToken, asyncHandler(async (req, res) => {
   // Return the joined workspace so the frontend can update its context if needed
   await workspace.populate([
     { path: 'channels' },
-    { path: 'members.userId', select: 'username _id fullName' },
+    { path: 'members.userId', select: PROFILE_FIELDS },
   ]);
   res.status(200).json({ message: 'Successfully joined workspace', workspace });
 }));
@@ -136,7 +137,7 @@ router.post('/:workspaceId/members/add', verifyToken, asyncHandler(async (req, r
 
   await workspace.populate([
     { path: 'channels' },
-    { path: 'members.userId', select: 'username _id fullName email' },
+    { path: 'members.userId', select: `${PROFILE_FIELDS} email` },
   ]);
   res.status(200).json({ message: `User ${userToAdd.username} added to workspace.`, workspace });
 }));

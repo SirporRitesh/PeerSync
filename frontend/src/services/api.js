@@ -25,6 +25,9 @@ apiClient.interceptors.request.use(
   }
 );
 
+// Lets the browser send FormData as it is, instead of the JSON default
+const MULTIPART = { headers: { 'Content-Type': 'multipart/form-data' } };
+
 // --- Authentication ---
 export const login = async (email, password) => {
   const sanitizedEmail = email.trim().toLowerCase(); // Sanitize email
@@ -102,8 +105,18 @@ export const createChannel = async (workspaceId, name) => {
 
 // --- Messages ---
 // parentMessageId makes it a reply in that message's thread
-export const postMessage = async (channelId, content, parentMessageId) => {
-  const response = await apiClient.post('/messages', { channelId, content, parentMessageId });
+export const postMessage = async (channelId, content, parentMessageId, files = []) => {
+  let body = { channelId, content, parentMessageId };
+  let options;
+  if (files.length) {
+    body = new FormData();
+    body.append('channelId', channelId);
+    body.append('content', content);
+    if (parentMessageId) body.append('parentMessageId', parentMessageId);
+    files.forEach((file) => body.append('files', file));
+    options = MULTIPART;
+  }
+  const response = await apiClient.post('/messages', body, options);
   return response.data; // { message }
 };
 
@@ -143,6 +156,23 @@ export const fetchDirectMessages = async () => {
 export const openDirectMessage = async (workspaceId, userId) => {
   const response = await apiClient.post('/dms', { workspaceId, userId });
   return response.data;
+};
+
+// --- Search ---
+export const searchMessages = async (workspaceId, q) => {
+  const response = await apiClient.get(`/workspaces/${workspaceId}/search`, { params: { q } });
+  return response.data.results;
+};
+
+// --- Your profile ---
+export const fetchMyProfile = async () => (await apiClient.get('/users/me')).data;
+
+export const updateProfile = async (changes) => (await apiClient.patch('/users/me', changes)).data;
+
+export const uploadAvatar = async (file) => {
+  const form = new FormData();
+  form.append('avatar', file);
+  return (await apiClient.post('/users/me/avatar', form, MULTIPART)).data;
 };
 
 // --- Mentions ---

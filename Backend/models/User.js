@@ -9,6 +9,8 @@ const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, trim: true, lowercase: true },
   email: { type: String, required: true, unique: true, trim: true, lowercase: true },
   password: { type: String, required: true },
+  status: { type: String, trim: true, maxlength: 160, default: '' }, // status line or short bio
+  avatar: { type: String, default: '' }, // '', 'preset:<name>' or an /uploads/ path
   // ⭐️ Add starredMessages array
   starredMessages: [
     {

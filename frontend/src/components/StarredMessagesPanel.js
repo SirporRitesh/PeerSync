@@ -4,6 +4,7 @@ import StarIcon from '@mui/icons-material/Star';
 import { useUserPreferences } from '../contexts/UserPreferencesContext';
 import EmptyState from './feedback/EmptyState';
 import MessageListSkeleton from './feedback/MessageListSkeleton';
+import { previewOf } from '../utils/files';
 
 export default function StarredMessagesPanel({ open, onClose, onGoToMessage }) {
   const { starredMessagesList, isLoadingStarredMessages, unstarMessage } = useUserPreferences();
@@ -30,7 +31,7 @@ export default function StarredMessagesPanel({ open, onClose, onGoToMessage }) {
               alignItems="flex-start"
             >
               <ListItemText
-                primary={star.messageId?.content?.slice(0, 60) || '[Deleted]'}
+                primary={previewOf(star.messageId).slice(0, 60) || '[Deleted]'}
                 secondary={
                   <>
                     <Typography variant="caption">

@@ -1,5 +1,7 @@
 // socket/notify.js — events that reach people whichever channel they have open.
+import Workspace from '../models/Workspace.js';
 import { audienceIds } from '../utils/directMessages.js';
+import { previewText } from '../utils/messages.js';
 import { userRoom } from './rooms.js';
 
 const PREVIEW_LENGTH = 120;
@@ -20,7 +22,7 @@ export const emitChannelActivity = (io, { workspace, channel, message, mentioned
       isDirect: channel.isDirect,
       messageId: message.id,
       senderName: message.sender.username,
-      preview: message.content.slice(0, PREVIEW_LENGTH),
+      preview: previewText(message, PREVIEW_LENGTH),
       mentionedUserIds,
     });
 };
@@ -31,4 +33,11 @@ export const emitWorkspaceUpdated = (io, workspace, userId) => {
   io.to([userRoom(userId), ...memberRooms(workspace)]).emit('workspaceUpdated', {
     workspaceId: workspace.id,
   });
+};
+
+// A new name, status or avatar, for everyone who can see this person (and their own other tabs)
+export const emitProfileUpdated = async (io, profile) => {
+  const memberIds = await Workspace.find({ 'members.userId': profile._id }).distinct('members.userId');
+  const rooms = [profile._id, ...memberIds.filter(Boolean)].map((id) => userRoom(String(id)));
+  io.to(rooms).emit('profileUpdated', profile);
 };

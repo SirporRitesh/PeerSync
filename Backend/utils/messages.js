@@ -5,10 +5,15 @@ import Message from '../models/Message.js';
 import User from '../models/User.js';
 import { assertObjectId } from './access.js';
 import HttpError from './httpError.js';
+import { PROFILE_FIELDS } from './profile.js';
 
-export const SENDER_FIELDS = 'username _id fullName';
+export const SENDER_FIELDS = PROFILE_FIELDS;
 export const PAGE_SIZE = 30;
 const PREVIEW_LENGTH = 140;
+
+// A line of text standing for the message: its words, or else its first file
+export const previewText = ({ content, attachments }, length) =>
+  content ? content.slice(0, length) : `📎 ${attachments?.[0]?.name ?? 'Attachment'}`;
 
 // Adds { replyCount, latestReply } to each top-level message. Takes documents, returns plain objects.
 export const withThreadSummaries = async (messages) => {
@@ -23,12 +28,14 @@ export const withThreadSummaries = async (messages) => {
       $group: {
         _id: '$parentMessageId',
         replyCount: { $sum: 1 },
-        latest: { $last: { _id: '$_id', content: '$content', sender: '$sender', createdAt: '$createdAt' } },
+        latest: {
+          $last: { _id: '$_id', content: '$content', attachments: '$attachments', sender: '$sender', createdAt: '$createdAt' },
+        },
       },
     },
   ]);
-  const senders = await User.find({ _id: { $in: summaries.map((s) => s.latest.sender) } }).select('username');
-  const nameOf = new Map(senders.map((u) => [String(u._id), u.username]));
+  const senders = await User.find({ _id: { $in: summaries.map((s) => s.latest.sender) } }).select(PROFILE_FIELDS);
+  const senderOf = new Map(senders.map((u) => [String(u._id), u.toObject()]));
   const byParent = new Map(summaries.map((s) => [String(s._id), s]));
 
   return plain.map((message) => {
@@ -41,9 +48,9 @@ export const withThreadSummaries = async (messages) => {
       replyCount: summary.replyCount,
       latestReply: {
         _id: latest._id,
-        content: latest.content.slice(0, PREVIEW_LENGTH),
+        content: previewText(latest, PREVIEW_LENGTH),
         createdAt: latest.createdAt,
-        sender: { _id: latest.sender, username: nameOf.get(String(latest.sender)) || 'Unknown user' },
+        sender: senderOf.get(String(latest.sender)) || { _id: latest.sender, username: 'Unknown user' },
       },
     };
   });

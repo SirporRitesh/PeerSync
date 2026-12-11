@@ -131,9 +131,11 @@ export class Tab {
     await waitFor(`"${label}" to click`, () =>
       this.page.evaluate(
         (root, selector, text) => {
-          const matches = [...document.querySelector(root).querySelectorAll(selector)].filter(
-            (el) => el.innerText.split('\n')[0].trim().toLowerCase() === text.toLowerCase()
-          );
+          // Sidebar rows start with an avatar, so go by their label when they have one
+          const matches = [...document.querySelector(root).querySelectorAll(selector)].filter((el) => {
+            const label = el.querySelector('.MuiListItemText-primary') || el;
+            return label.innerText.split('\n')[0].trim().toLowerCase() === text.toLowerCase();
+          });
           matches.at(-1)?.click(); // the last one is in the topmost dialog or menu
           return matches.length > 0;
         },
@@ -269,7 +271,8 @@ export class Tab {
     return this.page.evaluate(
       (root, selector, text) => {
         const el = [...document.querySelector(root).querySelectorAll(selector)].find(
-          (candidate) => candidate.innerText.split('\n')[0].trim() === text
+          (candidate) =>
+            (candidate.querySelector('.MuiListItemText-primary') || candidate).innerText.split('\n')[0].trim() === text
         );
         const badge = el?.querySelector('.MuiBadge-badge:not(.MuiBadge-invisible)');
         const dot = el?.querySelector('[role=img]');
@@ -320,6 +323,28 @@ export class Tab {
       const highlight = getComputedStyle(document.documentElement).getPropertyValue('--ps-highlight');
       return top > 50 && bottom < window.innerHeight && flat(getComputedStyle(el).backgroundColor) === flat(highlight);
     }, text);
+  }
+
+  // Picks files in a file input, as the system's file chooser would
+  async chooseFiles(selector, ...paths) {
+    const input = await this.waitForElement(selector);
+    await input.uploadFile(...paths);
+  }
+
+  // Pastes or drops a made-up file onto the message box
+  giveFile(how, name, type, text) {
+    return this.page.evaluate(
+      (method, fileName, mimeType, content, selector) => {
+        const data = new DataTransfer();
+        data.items.add(new File([content], fileName, { type: mimeType }));
+        const target = document.querySelector(selector);
+        const event = method === 'paste'
+          ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+          : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+      },
+      how, name, type, text, INPUT
+    );
   }
 
   notifications() {

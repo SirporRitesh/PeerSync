@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildFullName } from '../Backend/scripts/fullName.js';
 import { after, afterEach, before, test } from 'node:test';
 import {
+  API_URL,
   collection,
   connect,
   createTeam,
@@ -10,6 +11,7 @@ import {
   objectId,
   openDirect,
   PASSWORD,
+  PNG,
   post,
   reply,
   request,
@@ -18,8 +20,10 @@ import {
   signToken,
   signup,
   sleep,
+  storedFiles,
   tearDown,
   unreadFor,
+  upload,
   waitFor,
 } from './support/api.mjs';
 
@@ -509,4 +513,143 @@ test('migration: buildFullName joins and trims legacy names', () => {
   assert.equal(buildFullName({ firstName: '  Ann ', lastName: ' Lee  ' }), 'Ann Lee');
   assert.equal(buildFullName({ firstName: 'Mary  Ann', lastName: 'Lee' }), 'Mary Ann Lee');
   assert.equal(buildFullName({ fullName: ' Kept   Name ' }), 'Kept Name');
+});
+
+// --- M6: search, uploads, profiles ---
+
+const search = (user, workspaceId, q) =>
+  request('GET', `/workspaces/${workspaceId}/search?q=${encodeURIComponent(q)}`, user.token);
+
+test('search: finds messages, newest first, only where the user belongs', async () => {
+  const { ann, joe, xen, workspaceId, general, dev } = await createTeam();
+  const kim = await signup('kim');
+  await join(kim, ann);
+  await post(ann, general, 'the Rocket launches today');
+  const parent = await post(joe, dev, 'planning');
+  await reply(ann, dev, parent._id, 'rocket fuel is ready');
+  const direct = await openDirect(ann, joe, workspaceId);
+  await post(joe, direct, `${'x '.repeat(200)}secret rocket plans`);
+  await post(xen, xen.workspace && (await request('GET', `/workspace/${xen.workspace.id}`, xen.token)).body.channels[0]._id, 'rocket elsewhere');
+
+  const { status, body } = await search(ann, workspaceId, ' ROCKET ');
+  assert.equal(status, 200);
+  const [fromDirect, inThread, inChannel] = body.results;
+  assert.equal(body.results.length, 3);
+  assert.deepEqual(
+    [fromDirect.isDirect, fromDirect.channelName, fromDirect.author.username],
+    [true, joe.username, joe.username],
+    'a DM is labelled with the other person'
+  );
+  assert.ok(fromDirect.snippet.startsWith('…') && fromDirect.snippet.includes('secret rocket plans'));
+  assert.ok(fromDirect.snippet.length < 200);
+  assert.equal(inThread.parentMessageId, parent._id);
+  assert.deepEqual([inChannel.channelName, inChannel.isDirect, inChannel.channelId], ['general', false, general]);
+  assert.ok(inChannel.createdAt && inChannel._id);
+
+  // Another member of the workspace never sees other people's direct messages
+  assert.equal((await search(kim, workspaceId, 'rocket')).body.results.length, 2);
+  assert.equal((await search(xen, workspaceId, 'rocket')).status, 403);
+
+  // The query is text, not a pattern, and deleted messages are gone
+  assert.deepEqual((await search(ann, workspaceId, '.*')).body.results, []);
+  await expectStatus(400, 'GET', `/workspaces/${workspaceId}/search?q=%20`, ann.token);
+  await expectStatus(400, 'GET', `/workspaces/${workspaceId}/search?q[$ne]=1`, ann.token);
+  await request('DELETE', `/messages/${parent._id}`, joe.token); // leaves a placeholder
+  assert.deepEqual((await search(ann, workspaceId, 'deleted')).body.results, []);
+});
+
+const png = (name = 'pic.png') => ({ name, content: PNG, type: 'image/png' });
+const text = (name, content = 'hello file') => ({ name, content, type: 'text/plain' });
+const download = (url) => fetch(`${API_URL}${url}`);
+
+test('uploads: attach images and documents to messages and replies', async () => {
+  const { ann, joe, xen, workspaceId, general } = await createTeam();
+  const socket = await open(joe);
+  await socket.ask('joinChannel', general);
+
+  const sent = await upload('/messages', ann.token, { channelId: general, content: '' }, [png(), text('Notes é.txt')]);
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  const [image, doc] = sent.body.message.attachments;
+  assert.deepEqual([image.name, image.mimeType, image.size], ['pic.png', 'image/png', PNG.length]);
+  assert.deepEqual([doc.name, doc.mimeType], ['Notes é.txt', 'text/plain']);
+  await waitFor('joe to get it', () => socket.received('message')[0]?.attachments.length === 2);
+  await waitFor('a preview naming the file', () => socket.received('channelActivity')[0]?.preview === '📎 pic.png');
+
+  const shown = await download(image.url);
+  assert.equal(shown.headers.get('content-type'), 'image/png');
+  assert.equal(shown.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(Buffer.from(await shown.arrayBuffer()).equals(PNG));
+  const saved = await download(doc.url);
+  assert.equal(saved.headers.get('content-disposition'), 'attachment');
+  assert.equal(await saved.text(), 'hello file');
+
+  const replied = await upload(
+    '/messages', joe.token, { channelId: general, content: 'see this', parentMessageId: sent.body.message._id }, [png('r.png')]
+  );
+  assert.equal(replied.body.message.attachments.length, 1);
+  const found = await search(ann, workspaceId, 'notes');
+  assert.equal(found.body.results[0].snippet, '📎 Notes é.txt', 'files are searchable by name');
+
+  // Nothing is stored when the request is refused
+  const before = storedFiles().length;
+  const refused = async (user, files, status = 400, content = 'x') => {
+    const response = await upload('/messages', user.token, { channelId: general, content }, files);
+    assert.equal(response.status, status, JSON.stringify(response.body));
+    assert.equal(typeof response.body.message, 'string');
+  };
+  await refused(ann, [{ name: 'evil.html', content: '<script>1</script>', type: 'text/html' }]);
+  await refused(ann, [{ name: 'fake.png', content: '<script>1</script>', type: 'image/png' }]);
+  await refused(ann, [text('big.txt', Buffer.alloc(10 * 1024 * 1024 + 1, 'a'))], 413);
+  await refused(ann, [1, 2, 3, 4, 5, 6].map((i) => text(`${i}.txt`)));
+  await refused(xen, [png()], 403);
+  await refused(ann, [], 400, '  ');
+  assert.equal(storedFiles().length, before);
+
+  // Path characters can't escape the upload folder
+  const sneaky = await upload('/messages', ann.token, { channelId: general }, [text('..\\..\\up.txt')]);
+  assert.ok(!sneaky.body.message.attachments[0].url.includes('..'));
+
+  // Deleting the message removes its files; the one with replies keeps only a placeholder
+  await request('DELETE', `/messages/${sent.body.message._id}`, ann.token);
+  assert.equal((await download(image.url)).status, 404);
+  await request('DELETE', `/messages/${replied.body.message._id}`, joe.token);
+  assert.equal((await download(replied.body.message.attachments[0].url)).status, 404);
+});
+
+test('profiles: name, status and avatar, announced live to teammates', async () => {
+  const { ann, joe, xen, workspaceId, general } = await createTeam();
+  const [joeSocket, xenSocket] = await Promise.all([open(joe), open(xen)]);
+
+  const patch = (body) => request('PATCH', '/users/me', ann.token, body);
+  const updated = await patch({ fullName: '  Ann Archer ', status: ' shipping ', avatar: 'preset:fox' });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.deepEqual(
+    [updated.body.fullName, updated.body.status, updated.body.avatar, updated.body.username],
+    ['Ann Archer', 'shipping', 'preset:fox', ann.username]
+  );
+  await waitFor('joe to hear', () => joeSocket.received('profileUpdated').at(-1)?.avatar === 'preset:fox');
+
+  for (const bad of [{ fullName: ' ' }, { status: 'x'.repeat(161) }, { avatar: 'preset:nope' }, { avatar: '/uploads/someone/else.png' }, { fullName: { a: 1 } }]) {
+    assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
+  }
+
+  const message = await post(ann, general, 'hi');
+  assert.equal(message.sender.avatar, 'preset:fox');
+  const { body: workspace } = await request('GET', `/workspace/${workspaceId}`, joe.token);
+  const member = workspace.members.find((m) => m.userId._id === ann.id).userId;
+  assert.deepEqual([member.avatar, member.status, member.password], ['preset:fox', 'shipping', undefined]);
+
+  const sendAvatar = (file) => upload('/users/me/avatar', ann.token, {}, [{ field: 'avatar', ...file }]);
+  const first = await sendAvatar(png('me.png'));
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.match(first.body.avatar, /^\/uploads\//);
+  assert.equal((await download(first.body.avatar)).status, 200);
+  assert.equal((await sendAvatar(text('me.txt'))).status, 400);
+  const second = await sendAvatar(png('me2.png'));
+  assert.equal((await download(first.body.avatar)).status, 404, 'the old picture is removed');
+  await patch({ avatar: '' });
+  assert.equal((await download(second.body.avatar)).status, 404);
+
+  assert.equal((await request('GET', '/users/me', ann.token)).body.fullName, 'Ann Archer');
+  assert.deepEqual(xenSocket.received('profileUpdated'), [], 'strangers are not told');
 });

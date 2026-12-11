@@ -13,13 +13,20 @@ import HttpError from '../utils/httpError.js';
 import { recordMentions } from '../utils/mentions.js';
 import { loadChannelPage, loadMessageForClient, loadThread, SENDER_FIELDS } from '../utils/messages.js';
 import { broadcastPins } from '../utils/pins.js';
+import { attachmentUpload, removeFiles, saveFiles } from '../utils/uploads.js';
 
 const router = express.Router();
 
-const readContent = (content) => {
-  if (typeof content !== 'string' || !content.trim()) throw new HttpError(400, 'Message content is required');
+// A message needs words or files
+const readContent = (content, hasFiles) => {
+  if (hasFiles && content === undefined) return '';
+  if (typeof content !== 'string' || (!content.trim() && !hasFiles)) {
+    throw new HttpError(400, 'Message content is required');
+  }
   return content.trim();
 };
+
+const urlsOf = (message) => message.attachments.map((file) => file.url);
 
 // Loads a message and checks that the user can see its channel
 const loadMessageAccess = async (messageId, userId) => {
@@ -61,6 +68,7 @@ const hardDelete = async (io, message) => {
     Channel.updateOne({ _id: channelId }, { $pull: { messages: messageId } }),
     Mention.deleteMany({ message: messageId }),
     User.updateMany({ 'starredMessages.messageId': messageId }, { $pull: { starredMessages: { messageId } } }),
+    removeFiles(urlsOf(message)),
   ]);
   if (unpinned) await broadcastPins(io, channelId);
   toChannel(io, channelId).emit('messageDeleted', {
@@ -70,11 +78,12 @@ const hardDelete = async (io, message) => {
   });
 };
 
-// Send a message in a channel, or a reply in a thread when parentMessageId is given
-router.post('/', verifyToken, asyncHandler(async (req, res) => {
+// Send a message in a channel, or a reply in a thread when parentMessageId is given.
+// Takes JSON, or multipart form data when files are attached.
+router.post('/', verifyToken, attachmentUpload, asyncHandler(async (req, res) => {
   const { channelId, parentMessageId } = req.body;
   if (!channelId) throw new HttpError(400, 'Channel ID and message content are required');
-  const content = readContent(req.body.content);
+  const content = readContent(req.body.content, Boolean(req.files?.length));
   const { channel, workspace } = await loadChannelAccess(channelId, req.user.id);
 
   if (parentMessageId != null) {
@@ -85,8 +94,10 @@ router.post('/', verifyToken, asyncHandler(async (req, res) => {
     if (parent.deletedAt) throw new HttpError(400, 'This message was deleted');
   }
 
+  const attachments = await saveFiles(req.files); // only once the request is known to be allowed
   const message = await Message.create({
     content,
+    attachments,
     sender: req.user.id,
     channel: channelId,
     parentMessageId: parentMessageId ?? null,
@@ -127,10 +138,10 @@ router.get(['/:channelId', '/:channelId/messages'], verifyToken, asyncHandler(as
 
 // Edit your own message
 router.patch('/:messageId', verifyToken, asyncHandler(async (req, res) => {
-  const content = readContent(req.body.content);
   const { message, channel, workspace } = await loadMessageAccess(req.params.messageId, req.user.id);
   if (!message.sender.equals(req.user._id)) throw new HttpError(403, 'You can only edit your own messages');
   if (message.deletedAt) throw new HttpError(400, 'This message was deleted');
+  const content = readContent(req.body.content, message.attachments.length > 0);
 
   if (content !== message.content) {
     message.content = content;
@@ -157,8 +168,10 @@ router.delete('/:messageId', verifyToken, asyncHandler(async (req, res) => {
 
   const hasReplies = !message.parentMessageId && (await Message.exists({ parentMessageId: message._id }));
   if (hasReplies) {
-    message.set({ content: DELETED_TEXT, deletedAt: new Date(), editedAt: null, reactions: [] });
+    const files = urlsOf(message);
+    message.set({ content: DELETED_TEXT, attachments: [], deletedAt: new Date(), editedAt: null, reactions: [] });
     await message.save();
+    await removeFiles(files);
     const { modifiedCount: unpinned } = await Channel.updateOne(
       { _id: channel._id, 'pinnedMessages.messageId': message._id },
       { $pull: { pinnedMessages: { messageId: message._id } } }

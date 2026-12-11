@@ -2,11 +2,12 @@
 // It isn't listed in Workspace.channels, so only its two members ever see it.
 import Channel from '../models/Channel.js';
 import Workspace from '../models/Workspace.js';
+import { PROFILE_FIELDS } from './profile.js';
 
 // The same for both people, so each pair has one conversation per workspace
 const directKey = (workspaceId, userIds) => [workspaceId, ...userIds.map(String).sort()].join(':');
 
-const PARTICIPANT_FIELDS = 'username fullName';
+const PARTICIPANT_FIELDS = PROFILE_FIELDS;
 
 // Shape for the client. `members` must be populated. Null if the other account was deleted.
 const toClient = (channel, userId) => {
